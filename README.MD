@@ -38,16 +38,16 @@ The [macOS player](macos/CMakeLists.txt) builds a standalone ARM64 app using SDL
 
 ### Build and launch
 
-The default build requires your own copy of the April 2004 `pno0001.exe` (97,280 bytes, SHA-256 `ac2192b740c57125067a29d2e0ea6d95b222543398188c5f67bbf01157622685`). The [importer](macos/import_2004.py) verifies the file and uses Unicorn to run its decompressor at build time. The app bundles the extracted game document. You only need Python, Unicorn and the Windows executable for the import.
+The repository includes the original April 2004 [.kkrieger executable](werkkzeug3_kkrieger/data/pno0001.exe) by .theprodukkt (97,280 bytes, SHA-256 `ac2192b740c57125067a29d2e0ea6d95b222543398188c5f67bbf01157622685`). The [importer](macos/import_2004.py) verifies the file and uses Unicorn to run its decompressor at build time. The app bundles the extracted game document. You only need Python, Unicorn and the Windows executable for the import.
 
-With Xcode Command Line Tools, Homebrew and Python 3 installed, run these commands from the repository root. Adjust the input path if necessary. CMake downloads the pinned MojoShader source during configuration.
+With Xcode Command Line Tools, Homebrew and Python 3 installed, run these commands from the repository root. CMake downloads the pinned MojoShader source during configuration.
 
 ```sh
 brew install cmake sdl2
 python3 -m venv .macos-build/extraction-tools
 .macos-build/extraction-tools/bin/python -m pip install unicorn==2.1.4
 .macos-build/extraction-tools/bin/python macos/import_2004.py \
-  "$HOME/Downloads/pno0001.exe" .macos-build/kkrieger-2004.kx
+  werkkzeug3_kkrieger/data/pno0001.exe .macos-build/kkrieger-2004.kx
 cmake -S macos -B .macos-build/native -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DKKRIEGER_3383_FIXTURE=OFF \
   -DKKRIEGER_2004_DATA="$PWD/.macos-build/kkrieger-2004.kx"
