@@ -6,6 +6,43 @@
 
 #if sLINK_VIRUZ2
 
+#if sMACOS
+#include "../v2/synth.h"
+#include <cstddef>
+#include <vector>
+
+namespace
+{
+  std::vector<std::max_align_t> SynthMemory;
+
+  void *SynthWorkspace()
+  {
+    return SynthMemory.data();
+  }
+
+  void synthInit(const void *patchmap,int samplerate)
+  {
+    const auto bytes = synthGetSize();
+    SynthMemory.resize((bytes+sizeof(std::max_align_t)-1)/sizeof(std::max_align_t));
+    ::synthInit(SynthWorkspace(),patchmap,samplerate);
+  }
+
+  void synthRender(void *buffer,int count)
+  {
+    ::synthRender(SynthWorkspace(),buffer,count);
+  }
+
+  void synthProcessMIDI(const void *data)
+  {
+    ::synthProcessMIDI(SynthWorkspace(),data);
+  }
+
+  void synthSetGlobals(const void *globals)
+  {
+    ::synthSetGlobals(SynthWorkspace(),globals);
+  }
+}
+#else
 extern "C"
 {
 	extern void __stdcall synthInit(const void *patchmap, int samplerate=44100);
@@ -26,6 +63,7 @@ extern "C"
 
 	extern long __stdcall synthGetFrameSize();
 }
+#endif
 
 #ifdef RONAN
   extern void __stdcall synthSetLyrics(const char **ptr);
@@ -710,7 +748,12 @@ namespace
   //////////////////////////////////////////////////////////////////////////////////////////////////////
 	{
 		// performs 64bit (nexttime-time)*usecs/td2 and a 32.32bit addition to smpldelta:smplrem
-#ifdef __GNUC__
+#if sMACOS
+    const sU64 elapsed = sU64(nexttime-time)*usecs;
+    const sU64 remainder = sU64(*smplrem)+elapsed%td2;
+    *smpldelta = elapsed/td2+(remainder>>32);
+    *smplrem = static_cast<sU32>(remainder);
+#elif defined(__GNUC__)
 #if defined(__i386__)
 		asm (
 			"mov %2, %%eax\n\t"
@@ -866,7 +909,7 @@ void CV2MPlayer::Reset()
 		UPDATENT(sc.pcnr,sc.pcnt, sc.pcptr, bc.pcnum);
 		sc.pbptr=bc.pbptr;
 		sc.pbnr=sc.lastpb0=sc.lastpb1=0;
-		UPDATENT(sc.pbnr,sc.pbnt, sc.pbptr, bc.pcnum);
+		UPDATENT(sc.pbnr,sc.pbnt, sc.pbptr, bc.pbnum);
 		for (sInt cn=0; cn<7; cn++)
 		{
 			V2MBase::Channel::CC &bcc=bc.ctl[cn];
@@ -972,8 +1015,8 @@ void CV2MPlayer::Tick()
 		if (sc.pbnr<bc.pbnum && m_state.time==sc.pbnt)
 		{
 			PUTSTAT(0xe0|ch)
-			*mptr++=(sc.lastpb0+=sc.pbptr[3*bc.pcnum]);
-			*mptr++=(sc.lastpb1+=sc.pbptr[4*bc.pcnum]);
+			*mptr++=(sc.lastpb0+=sc.pbptr[3*bc.pbnum]);
+			*mptr++=(sc.lastpb1+=sc.pbptr[4*bc.pbnum]);
 			sc.pbnr++;
 			sc.pbptr++;
 			UPDATENT2(sc.pbnr,sc.pbnt,sc.pbptr,bc.pbnum);
@@ -1025,6 +1068,10 @@ void CV2MPlayer::Close()
 	if (m_state.state!=PlayerState::OFF) Stop();
 
 	m_base.valid=0;
+#if sMACOS
+  delete[] ConvertedData;
+  ConvertedData = nullptr;
+#endif
 }
 
 
@@ -1039,7 +1086,9 @@ void CV2MPlayer::Play(sU32 a_time)
 
 	m_base.valid=sFALSE;
 	sU32 destsmpl, cursmpl=0;
-#ifdef __GNUC__
+#if sMACOS
+  destsmpl = sU64(a_time)*m_samplerate/m_tpc;
+#elif defined(__GNUC__)
 #if defined(__i386__)
 	asm (
 		"mov  %1, %%eax\n\t"
@@ -1098,7 +1147,9 @@ void CV2MPlayer::Stop(sU32 a_fadetime)
 	if (a_fadetime)
 	{
 		sU32 ftsmpls;
-#ifdef __GNUC__
+#if sMACOS
+    ftsmpls = sU64(a_fadetime)*m_samplerate/m_tpc;
+#elif defined(__GNUC__)
 #if defined(__i386__)
 		asm (
 			"mov  %1, %%eax\n\t"
@@ -1166,7 +1217,9 @@ sBool CV2MPlayer::Render(sF32 *a_buffer, sU32 a_len)
 	}
 	else if (m_state.state==PlayerState::OFF || !m_base.valid)
 	{
-#ifdef __GNUC__
+#if sMACOS
+    std::memset(a_buffer,0,2*a_len*sizeof(*a_buffer));
+#elif defined(__GNUC__)
 #if defined(__i386__)
 		asm (
 			"mov %0, %%edi\n\t"
@@ -2054,6 +2107,27 @@ static unsigned long GetV2MPatchData(const unsigned char *inptr, const int inlen
 /***   Interface                                                          ***/
 /***                                                                      ***/
 /****************************************************************************/
+
+#if sMACOS
+sBool CV2MPlayer::OpenSized(const void *input,sInt size,sU32 samplerate)
+{
+  Close();
+  sU8 *converted = nullptr;
+  sInt convertedSize = 0;
+  sdInit();
+  ConvertV2M(static_cast<const sU8 *>(input),size,&converted,&convertedSize);
+  sdClose();
+  if(!converted)
+    return sFALSE;
+  if(!Open(converted,samplerate))
+  {
+    delete[] converted;
+    return sFALSE;
+  }
+  ConvertedData = converted;
+  return sTRUE;
+}
+#endif
 
 #if !sINTRO
 sViruz2::sViruz2()

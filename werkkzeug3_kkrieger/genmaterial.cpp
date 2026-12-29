@@ -401,7 +401,14 @@ GenMaterial * __stdcall Init_Material_Material(KOp *op)
       texbitmap[i]->Release();
 
   if(op->GetInput(0) && op->GetInput(0)->Cache && op->GetInput(0)->Cache->ClassId==KC_MATERIAL)
+  {
+#if sMACOS
+    const KOpArg inputs[] = {reinterpret_cast<KOpArg>(op->GetInput(0)->Cache),reinterpret_cast<KOpArg>(gm)};
+    return Material_Add(2,inputs);
+#else
     return Material_Add(2,(GenMaterial *)op->GetInput(0)->Cache,gm);
+#endif
+  }
   else
     return gm;
 }
@@ -485,18 +492,17 @@ GenMesh * __stdcall Mesh_MatLink(GenMesh *mesh,GenMaterial *mtrl,sInt mask,sInt 
   return mesh;
 }
 
-GenMaterial * __stdcall Material_Add(sInt count,GenMaterial *m0,...)
+GenMaterial * __stdcall Material_Add(sInt count,K_VARIABLE_INPUT(GenMaterial,materialArgs))
 {
   sInt i,j;
-  GenMaterial **mp,*mtrl,*madd;
+  GenMaterial *mtrl,*madd;
   GenMaterialPass *pc;
 
-  mp = &m0;
   mtrl = new GenMaterial;
 
   for(i=0;i<count;i++)
   {
-    madd = mp[i];
+    madd = K_INPUT_AT(GenMaterial,materialArgs,i);
     if(madd)
     {
       for(j=0;j<madd->Passes.Count;j++)

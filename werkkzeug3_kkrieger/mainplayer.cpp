@@ -17,6 +17,15 @@
 static CV2MPlayer *Sound;
 static sMusicPlayer *Player = 0;
 static sInt SoundTimer;
+
+static sBool OpenPlayerSound(const sU8 *data,sInt size)
+{
+#if sMACOS
+  return Sound->OpenSized(data,size);
+#else
+  return Sound->Open(data);
+#endif
+}
 KDoc *Document;
 KEnvironment *Environment;
 KKriegerGame *Game;
@@ -53,7 +62,11 @@ static void RenderSoundEffects(KDoc *doc,sU8 *data)
 {
   const sInt maxsamples = 0x10000;
   static sF32 smpf[maxsamples*2];
+#if sMACOS
+  static sS16 smps[maxsamples*2];
+#else
   static sS16 *smps = (sS16 *) smpf;
+#endif
   sU32 *data32,size;
   sU8 *v2m;
   sInt i,j,count,start,len,fade;
@@ -70,7 +83,7 @@ static void RenderSoundEffects(KDoc *doc,sU8 *data)
   count = *data32++;
   ent = (VFXEntry *) data32;
 
-  if(Sound->Open(v2m))
+  if(OpenPlayerSound(v2m,size))
   {
     for(i=0;i<count;i++)
     {
@@ -98,7 +111,13 @@ static void RenderSoundEffects(KDoc *doc,sU8 *data)
         smps[j*2+1] = sRange<sInt>(smpf[j*2+1]*amp*0x7fff,0x7fff,-0x7fff);
       }
 
+#if KKRIEGER_2004
+      // The release uses stereo buffers. PlaySample computes gain and pan
+      // when the event fires, before submitting the voice to the mixer.
+      sSystem->SampleAdd(smps,len,4,ent->MinorId,sFALSE);
+#else
       sSystem->SampleAdd(smps,len,4,ent->MinorId,!(ent->MajorId & 1));
+#endif
       sSystem->Progress(doc->Ops.Count+i,doc->Ops.Count+count);
       ent++;
     }
@@ -134,7 +153,6 @@ void IntroSoundHandler(sS16 *stream,sInt left,void *user)
 #pragma lekktor(off)
     if(SoundTimer>=(2*60+25)*44100)
     {
-      Sound->Open(Document->SongData);
       Sound->Play(0);
       SoundTimer = 0;
     }
@@ -167,6 +185,9 @@ sBool sAppHandler(sInt code,sDInt value)
 
   sInt beat;
   static const sU8 *data;
+#if sMACOS
+  static sInt documentSize;
+#endif
   sViewport vp,clearvp;
   sInt i,max;
   sF32 curfps;
@@ -185,8 +206,13 @@ sBool sAppHandler(sInt code,sDInt value)
     data = PtrTable[0];
 
 //#if !sINTRO
-    if(((sInt)data)==0x54525450)
+    if(reinterpret_cast<sDInt>(data)==0x54525450)
     {
+#if sMACOS
+      data = sSystem->LoadFile(sSystem->GetCmdLine(),documentSize);
+      if(!data)
+        sFatal("Missing game document: %s",sSystem->GetCmdLine());
+#else
       data = sSystem->LoadFile(sSystem->GetCmdLine());
       if(data==0)
       {
@@ -194,6 +220,7 @@ sBool sAppHandler(sInt code,sDInt value)
         if(data==0)
           sSystem->Abort("need data file");
       }
+#endif
     }
 //#endif
 
@@ -209,7 +236,11 @@ sBool sAppHandler(sInt code,sDInt value)
   case sAPPCODE_INIT:
     Document = new KDoc;
 
+#if sMACOS
+    Document->Init(data,documentSize);
+#else
     Document->Init(data);
+#endif
     Environment = new KEnvironment;
     Sound = 0;
 
@@ -243,17 +274,25 @@ sBool sAppHandler(sInt code,sDInt value)
     if(Document->SongSize)
     {
 #if sINTRO
+#if sMACOS && sLINK_KKRIEGER
+      // The VFX0 offsets are PCM frames at 44.1 kHz. The default V2 clock
+      // interprets them as milliseconds and seeks far beyond each effect.
+      Sound = new CV2MPlayer(44100);
+#else
       Sound = new CV2MPlayer;
+#endif
 
 #if sLINK_KKRIEGER
       if(Document->SampleSize)
         RenderSoundEffects(Document,Document->SampleData);
 #endif
 
-      Sound->Open(Document->SongData);
-      Sound->Play(0);
-      SoundTimer = 0;
-      sSystem->SetSoundHandler(IntroSoundHandler,64);
+      if(OpenPlayerSound(Document->SongData,Document->SongSize))
+      {
+        Sound->Play(0);
+        SoundTimer = 0;
+        sSystem->SetSoundHandler(IntroSoundHandler,64);
+      }
 #else
       Player = new sOGGDecoder;
       Player->Load(Document->SongData,Document->SongSize);
@@ -298,7 +337,7 @@ sBool sAppHandler(sInt code,sDInt value)
     break;
 #endif
   case sAPPCODE_PAINT:
-    // tick processing (moved up to reduce input lag by 1 frame)
+    // The 2004 player ticks after evaluating the scene and its collision cells.
 
     ThisTime = sSystem->GetTime() - FirstTime;
 
@@ -349,7 +388,7 @@ sBool sAppHandler(sInt code,sDInt value)
     if(max>10) max = 10;
 
     sFloatFix();
-#if sLINK_KKRIEGER
+#if sLINK_KKRIEGER && !KKRIEGER_2004
     Game->OnTick(Environment,max);
     sSystem->Sample3DCommit();
 #endif
@@ -376,6 +415,10 @@ sBool sAppHandler(sInt code,sDInt value)
     RenderTargetManager->SetMasterViewport(vp);
 
 #if sLINK_KKRIEGER
+#if KKRIEGER_2004
+    // The original graph switches scenes internally, including the menu.
+    Game->GetNewRoot();
+#else
     sInt mode;
     mode = Game->GetNewRoot();
 
@@ -389,10 +432,13 @@ sBool sAppHandler(sInt code,sDInt value)
       Environment->ExitFrame();
       Game->ResetRoot(Environment,Document->RootOps[Document->CurrentRoot],0);
 
-      Sound->Open(Document->SongData);
-      Sound->Play(0);
-      sSystem->SetSoundHandler(IntroSoundHandler,64);
+      if(Sound && Document->SongSize && OpenPlayerSound(Document->SongData,Document->SongSize))
+      {
+        Sound->Play(0);
+        sSystem->SetSoundHandler(IntroSoundHandler,64);
+      }
     }
+#endif
 #endif
 
     // timing
@@ -422,7 +468,11 @@ sBool sAppHandler(sInt code,sDInt value)
 
     root = Document->RootOps[Document->CurrentRoot];
 
+#if KKRIEGER_2004
+    if(beat>=0 && root->CheckOutput(KC_IPP))
+#else
     if(beat>=0 && root->Cache->ClassId==KC_DEMO)
+#endif
     {
       GenOverlayManager->Reset(Environment);
       GenOverlayManager->RealPaint = sTRUE;
@@ -430,6 +480,11 @@ sBool sAppHandler(sInt code,sDInt value)
 
       sFloatFix();
       root->Exec(Environment);
+#if KKRIEGER_2004
+      if(GenOverlayManager->LastOutput)
+        GenOverlayManager->Copy(GenOverlayManager->LastOutput,
+          GenOverlayManager->Alloc(0,GENOVER_RTSIZES,1),0,0xffffffff,1);
+#endif
 
       GenOverlayManager->RealPaint = sFALSE;
       GenOverlayManager->Reset(Environment);
@@ -438,6 +493,10 @@ sBool sAppHandler(sInt code,sDInt value)
     sFloatFix();
     Environment->ExitFrame();
     Environment->Mem.Flush();
+#if KKRIEGER_2004
+    Game->OnTick(Environment,max);
+    sSystem->Sample3DCommit();
+#endif
 //    sSystem->SetWinMouse(vp.Window.x1/2,vp.Window.y1/2);
     break;
 

@@ -2717,6 +2717,7 @@ void GenMesh::Bevel(sF32 elevate,sF32 pullin,sInt mode,sU32 dmask,sInt dmode)
 
 void GenMesh::Perlin(const sMatrix &mat,const sVector &amp)
 {
+  #if !sMACOS
   sInt oldcw;
 
   // setup fpu: single precision, round towards neg. infinity
@@ -2737,6 +2738,7 @@ void GenMesh::Perlin(const sMatrix &mat,const sVector &amp)
     pop     eax;
   }
 #endif
+#endif
 
 	for(sInt i=0;i<Vert.Count;i++)
 	{
@@ -2751,7 +2753,11 @@ void GenMesh::Perlin(const sMatrix &mat,const sVector &amp)
       t0.Rotate34(mat,*vert);
       for(sInt j=0;j<3;j++)
       {
+#if sMACOS
+        is[j] = static_cast<sInt>(std::floor(t0[j]));
+#else
         is[j] = sFtol(t0[j]);   // integer coordinate
+#endif
         fs[j] = t0[j] - is[j];  // fractional part
         is[j] &= 255;           // integer grid wraps round 256
         fs[j] = fs[j]*fs[j]*fs[j]*(10.0f+fs[j]*(6.0f*fs[j]-15.0f));
@@ -2782,6 +2788,7 @@ void GenMesh::Perlin(const sMatrix &mat,const sVector &amp)
     }
 	}
 
+  #if !sMACOS
   // restore fpu state
 #ifdef __GNUC__
   asm (
@@ -2794,6 +2801,7 @@ void GenMesh::Perlin(const sMatrix &mat,const sVector &amp)
   {
     fldcw   [oldcw];
   }
+#endif
 #endif
 }
 
@@ -3127,6 +3135,7 @@ GenMesh * __stdcall Mesh_Cube(sInt tx,sInt ty,sInt tz,sInt flags,sFSRT srt)
 
 // extrude tesselation
 
+  const sInt divisions[] = { tx,ty,tz };
   vc.Init(1,1,1,1);
   for(j=0;j<3;j++)
   {
@@ -3136,7 +3145,7 @@ GenMesh * __stdcall Mesh_Cube(sInt tx,sInt ty,sInt tz,sInt flags,sFSRT srt)
     mat.Init();
     (&mat.l.x)[j] = 1.0f;
 
-    for(i=1;i<(&tx)[j];i++)
+    for(i=1;i<divisions[j];i++)
     {
       mesh->Extrude(0x00010000,0x00000100);
       mesh->Face2Vert();
@@ -4005,8 +4014,9 @@ GenMesh * __stdcall Mesh_Perlin(KOp *upd,GenMesh *mesh,sInt mask,sFSRT srt,sF323
 
 /****************************************************************************/
 
-GenMesh * __stdcall Mesh_Add(sInt count,GenMesh *mesh,...)
+GenMesh * __stdcall Mesh_Add(sInt count,K_VARIABLE_INPUT(GenMesh,meshArgs))
 {
+  GenMesh *mesh = K_INPUT_AT(GenMesh,meshArgs,0);
   sInt i;
   GenMesh *other;
 
@@ -4014,7 +4024,7 @@ GenMesh * __stdcall Mesh_Add(sInt count,GenMesh *mesh,...)
 
   for(i=1;i<count;i++)
   {
-    other = (&mesh)[i];
+    other = K_INPUT_AT(GenMesh,meshArgs,i);
     if(other)
     {
       mesh->Add(other);
@@ -5012,7 +5022,7 @@ GenMesh * __stdcall Mesh_ShadowEnable(GenMesh *mesh,sBool enable)
 
 /****************************************************************************/
 
-GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,GenMesh *inMesh,...)
+GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,K_VARIABLE_INPUT(GenMesh,inMeshArgs))
 {
   if(!inCount)
     return 0;
@@ -5056,7 +5066,7 @@ GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3
                     lastStart = start;
                     start = mesh->Vert.Count;
 
-                    GenMesh *in = (&inMesh)[sMin<sInt>(sGetRnd(inCount+random),inCount-1)];
+                    GenMesh *in = K_INPUT_AT(GenMesh,inMeshArgs,sMin<sInt>(sGetRnd(inCount+random),inCount-1));
                     mesh->Add(in,!!start);
 
                     for(sInt i=lastStart;i<start;i++)
@@ -5083,7 +5093,7 @@ GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3
   }
 
   for(sInt i=0;i<inCount;i++)
-    (&inMesh)[i]->Release();
+    K_INPUT_AT(GenMesh,inMeshArgs,i)->Release();
 
   mesh->GotNormals = sFALSE;
   return mesh;

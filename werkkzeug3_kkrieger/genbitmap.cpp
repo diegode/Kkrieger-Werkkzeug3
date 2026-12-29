@@ -3,8 +3,12 @@
 #include "genbitmap.hpp"
 #include "rtmanager.hpp"
 #include "_start.hpp"
+#if sMACOS
+#include "../macos/bitmap_neon.hpp"
+#else
 #include "mmintrin.h"
 #include "xmmintrin.h"
+#endif
 #ifdef __MINGW32__
 #include <cstddef>
 #endif
@@ -155,6 +159,13 @@ sU32 GetColor32(const sInt4 &colx)
 
 void Fade64(sU64 &r,sU64 &c0,sU64 &c1,sInt fade)
 {
+#if sMACOS
+  using namespace bitmap_neon;
+  const short weight0 = sRange<sInt>(32768-(fade>>1),32767,-32768);
+  const short weight1 = sRange<sInt>(fade>>1,32767,-32768);
+  Store(&r,vshl_n_s16(vadd_s16(MultiplyHigh(Load(&c0),vdup_n_s16(weight0)),
+                              MultiplyHigh(Load(&c1),vdup_n_s16(weight1))),1));
+#else
   static const sU64 xor0 = 0xffffffff00000000;
   static const sU64 add0 = 0x0000800100000000;
 
@@ -220,11 +231,16 @@ void Fade64(sU64 &r,sU64 &c0,sU64 &c1,sInt fade)
     emms;
   }
 #endif
+#endif
 }
 
 void AddScale64(sU64 &r,sU64 &c0,sU64 &c1,sInt fade)
 {
-#ifdef __GNUC__
+#if sMACOS
+  using namespace bitmap_neon;
+  const short weight = sRange<sInt>(fade>>1,32767,-32768);
+  Store(&r,vqadd_s16(Load(&c0),MultiplyColor(Load(&c1),vdup_n_s16(weight))));
+#elif defined(__GNUC__)
 #if defined(__i386__)
   asm (
     "mov       %1, %%eax\n\t"
@@ -287,6 +303,24 @@ void BilinearSetup(BilinearContext *ctx,sU64 *src,sInt w,sInt h,sInt b)
 
 void BilinearFilter(BilinearContext *ctx,sU64 *r,sInt u,sInt v)
 {
+#if sMACOS
+  using namespace bitmap_neon;
+  const int width = (ctx->XSize1>>3)+1;
+  const int height = ctx->YSize1+1;
+  const auto coordinate = [](int v,int size,int mask)
+  {
+    return mask==-1 || mask==-8 ? v&(size-1) : sRange(v,size-1,0);
+  };
+  const int x0 = coordinate(u>>16,width,ctx->XAm);
+  const int x1 = coordinate((u>>16)+1,width,ctx->XAm);
+  const int y0 = coordinate(v>>16,height,ctx->YAm);
+  const int y1 = coordinate((v>>16)+1,height,ctx->YAm);
+  const short weightX = (static_cast<sU16>(u))>>1;
+  const short weightY = (static_cast<sU16>(v))>>1;
+  const Pixel top = Interpolate(Load(ctx->Src+y0*width+x0),Load(ctx->Src+y0*width+x1),weightX);
+  const Pixel bottom = Interpolate(Load(ctx->Src+y1*width+x0),Load(ctx->Src+y1*width+x1),weightX);
+  Store(r,vmax_s16(Interpolate(top,bottom,weightY),vdup_n_s16(0)));
+#else
   static const sU64 adjust = 0x8000800080008000;
 
 #ifdef __GNUC__
@@ -515,6 +549,7 @@ ok4:
     emms;
   }
 #endif
+#endif
 }
 
 static sInt GammaTable[1025];
@@ -572,6 +607,71 @@ GenBitmap * __stdcall Bitmap_RenderTarget(sInt xs,sInt ys,sU32 format)
 
 void __stdcall Bitmap_Inner(sU64 *d,sU64 *s,sInt count,sInt mode,sU64 *x=0)
 {
+#if sMACOS
+  using namespace bitmap_neon;
+  const Pixel max = vdup_n_s16(0x7fff);
+  const Pixel zero = vdup_n_s16(0);
+  const Pixel color = Load(s);
+  const Pixel range = mode==BI_RANGE ? vqsub_s16(Load(s+1),color) : zero;
+  const auto merge = [&](Pixel mask,Pixel front,Pixel back)
+  {
+    return vshl_n_s16(vqadd_s16(MultiplyHigh(mask,front),
+                                MultiplyHigh(vqsub_s16(max,mask),back)),1);
+  };
+  for(sInt i=0;i<count;i++)
+  {
+    const Pixel back = x ? Load(x+i) : zero;
+    Pixel result = zero;
+    switch(mode)
+    {
+      case BI_ADD: result = vqadd_s16(back,Load(s+i)); break;
+      case BI_SUB: result = SubtractUnsigned(back,Load(s+i)); break;
+      case BI_MUL: result = MultiplyColor(back,Load(s+i)); break;
+      case BI_DIFF: result = ShiftRight(vadd_s16(vsub_s16(back,Load(s+i)),max)); break;
+      case BI_ALPHA: result = vset_lane_s16(Gray(Load(s+i)),back,3); break;
+      case BI_MULCOL: result = MultiplyColor(back,color); break;
+      case BI_ADDCOL: result = vqadd_s16(back,color); break;
+      case BI_SUBCOL: result = SubtractUnsigned(back,color); break;
+      case BI_GRAY: result = vset_lane_s16(0x7fff,vdup_n_s16(Gray(back)),3); break;
+      case BI_INVERT: result = veor_s16(back,max); break;
+      case BI_SCALECOL:
+        result = vqmovn_s32(vreinterpretq_s32_u32(vshrq_n_u32(vreinterpretq_u32_s32(vmull_s16(back,color)),11)));
+        break;
+      case BI_MERGE: result = merge(Load(d+i),Load(s+i),back); break;
+      case BI_BRIGHTNESS:
+      {
+        const Pixel front = Load(s+i);
+        const Pixel mask = ShiftRight(vreinterpret_s16_u16(vcgt_s16(front,vdup_n_s16(0x3fff))));
+        result = veor_s16(vshl_n_s16(MultiplyHigh(veor_s16(front,mask),veor_s16(back,mask)),2),mask);
+        break;
+      }
+      case BI_SUBR: result = SubtractUnsigned(Load(s+i),back); break;
+      case BI_MULMERGE: result = merge(Load(d+i),MultiplyColor(Load(s+i),back),back); break;
+      case BI_SHARPEN:
+        result = vmax_s16(zero,vqadd_s16(back,vqshrn_n_s32(vmull_s16(SubtractUnsigned(back,Load(d+i)),color),11)));
+        break;
+      case BI_HARDLIGHT:
+      {
+        const Pixel doubled = vshl_n_s16(Load(s+i),1);
+        const Pixel mask = vshr_n_s16(doubled,15);
+        const Pixel front = vand_s16(doubled,max);
+        result = vadd_s16(veor_s16(MultiplyColor(back,front),mask),vand_s16(vadd_s16(back,front),mask));
+        break;
+      }
+      case BI_OVER:
+      {
+        const Pixel front = Load(s+i);
+        const Pixel alpha = vdup_lane_s16(front,3);
+        result = vmax_s16(zero,vqadd_s16(back,MultiplyColor(vqsub_s16(front,back),alpha)));
+        break;
+      }
+      case BI_ADDSMOOTH: result = veor_s16(MultiplyColor(veor_s16(back,max),veor_s16(Load(s+i),max)),max); break;
+      case BI_RANGE: result = vmax_s16(zero,vqadd_s16(color,MultiplyColor(back,range))); break;
+      default: sVERIFYFALSE; break;
+    }
+    Store(d+i,result);
+  }
+#else
   static const sU64 mask1 = 0x8000800080008000;
 
 #ifdef __GNUC__
@@ -1247,10 +1347,12 @@ ende:
     emms
   }
 #endif
+#endif
 }
 
-GenBitmap * __stdcall Bitmap_Merge(sInt mode,sInt count,GenBitmap *b0,...)
+GenBitmap * __stdcall Bitmap_Merge(sInt mode,sInt count,K_VARIABLE_INPUT(GenBitmap,b0Args))
 {
+  GenBitmap *b0 = K_INPUT_AT(GenBitmap,b0Args,0);
   sInt i;
   GenBitmap *bi,*in;
   SCRIPTVERIFY(b0);
@@ -1258,9 +1360,9 @@ GenBitmap * __stdcall Bitmap_Merge(sInt mode,sInt count,GenBitmap *b0,...)
   SCRIPTVERIFY(mode>=0 && mode<9);
   if(mode==5) mode=BI_BRIGHTNESS;  // ***SIZE
   if(mode>=6 && mode <=8) mode += BI_HARDLIGHT-6;
-  for(i=1;i<count && (&b0)[i];i++)
+  for(i=1;i<count && K_INPUT_AT(GenBitmap,b0Args,i);i++)
   {
-    bi = ((&b0)[i]);
+    bi = (K_INPUT_AT(GenBitmap,b0Args,i));
     SCRIPTVERIFY(bi->ClassId==KC_BITMAP);
     if(b0->XSize!=bi->XSize || b0->YSize!=bi->YSize)
       return 0;
@@ -1272,9 +1374,9 @@ GenBitmap * __stdcall Bitmap_Merge(sInt mode,sInt count,GenBitmap *b0,...)
   if(CheckBitmap(b0,&in)) return 0;
 
   i = 1;
-  while(i<count && (&b0)[i])
+  while(i<count && K_INPUT_AT(GenBitmap,b0Args,i))
   {
-    bi = ((&b0)[i]);
+    bi = (K_INPUT_AT(GenBitmap,b0Args,i));
     sVERIFY(b0->XSize==bi->XSize && b0->YSize==bi->YSize);
     Bitmap_Inner(b0->Data,bi->Data,b0->Size,mode,in->Data);
     bi->Release();
@@ -1855,7 +1957,9 @@ GenBitmap * __stdcall Bitmap_Blur(GenBitmap *bm,sInt flags,sF32 sx,sF32 sy,sF32 
   }
   while(repeat--);
   
-#ifdef __GNUC__
+#if sMACOS
+  // NEON does not share state with floating-point instructions.
+#elif defined(__GNUC__)
   asm ("emms");
 #else
   __asm { emms };
@@ -1985,6 +2089,8 @@ static sInt CSTable[2][1025];
 
 static sInt CSLookup(const sInt *table,sInt value)
 {
+  if(value>=1024*64)
+    return table[1024];
   sInt ind = (value >> 6);
   return table[ind] + (((table[ind+1] - table[ind]) * (value & 63)) >> 6);
 }
@@ -2140,7 +2246,12 @@ GenBitmap * __stdcall Bitmap_RotateMul(GenBitmap *bm,sF32 angle,sF32 sx,sF32 sy,
         fade = (ca<<24)|(cr<<16)|(cg<<8)|(cb);
       }
       bm = Bitmap_Rotate(bm,angle,sx,sy,tx,ty,border,0,0);
+#if sMACOS
+      const KOpArg inputs[] = {reinterpret_cast<KOpArg>(bm),reinterpret_cast<KOpArg>(bb)};
+      bm = Bitmap_Merge(mode&15,2,inputs);
+#else
       bm = Bitmap_Merge(mode&15,2,bm,bb);
+#endif
       bb = (GenBitmap *) bm->Copy();
       angle = angle*2;
       tx = (tx-0.5f)*2+0.5f;
@@ -2156,7 +2267,12 @@ GenBitmap * __stdcall Bitmap_RotateMul(GenBitmap *bm,sF32 angle,sF32 sx,sF32 sy,
         bm = Bitmap_Color(bm,0,fade);
       bm->AddRef();
       bx = Bitmap_Rotate(bm,angle*i,(sx-1)*i+1,(sy-1)*i+1,(tx-0.5)*i+0.5,(ty-0.5)*i+0.5,border,0,0);
+#if sMACOS
+      const KOpArg inputs[] = {reinterpret_cast<KOpArg>(bb),reinterpret_cast<KOpArg>(bx)};
+      bb = Bitmap_Merge(mode&15,2,inputs);
+#else
       bb = Bitmap_Merge(mode&15,2,bb,bx);
+#endif
       i++;
     }
   }
@@ -2495,7 +2611,7 @@ GenBitmap * __stdcall Bitmap_Text(KOp *op,KEnvironment *kenv,GenBitmap *bm,sF32 
   sU32 fade;
   sInt xs,ys,xp,yp,yf,is,es,xp0,lsk;
   sU32 *s;
-#if !sINTRO
+#if !sINTRO || sMACOS
   sInt w0,w1,w2;
   sInt count,chr;
   sInt page;
@@ -2524,7 +2640,7 @@ GenBitmap * __stdcall Bitmap_Text(KOp *op,KEnvironment *kenv,GenBitmap *bm,sF32 
   yp = y*ys+es;
 
   data = (sU8*)op->GetBlob(size);
-#if !sINTRO
+#if !sINTRO || sMACOS
   page = (flags&0x70)>>4;
   if((flags&0x80) && data && data[0]==3 && data[1]==(page!=0) && 
     *((sU16 *)(data+2))==bm->XSize && *((sU16 *)(data+4))==bm->YSize)
@@ -2560,7 +2676,7 @@ GenBitmap * __stdcall Bitmap_Text(KOp *op,KEnvironment *kenv,GenBitmap *bm,sF32 
 
     yf = sSystem->FontBegin(xs,ys,font,xs*height,ys*width,4);
     lsk = lineskip * yf;
-#if !sINTRO
+#if !sINTRO || sMACOS
     if(page)                            // font mode
     {
       count = 0;
@@ -2727,7 +2843,7 @@ GenBitmap * __stdcall Bitmap_Text(KOp *op,KEnvironment *kenv,GenBitmap *bm,sF32 
     sSystem->FontEnd();
   }
 
-#if !sINTRO
+#if !sINTRO || sMACOS
   if(page)
   {
     for(i=0;i<256;i++)

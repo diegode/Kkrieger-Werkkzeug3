@@ -469,7 +469,7 @@ GenMesh * __stdcall Mesh_ExtrudeNormal(KOp *,GenMesh *msh,sInt mask,sF32 distanc
 GenMesh * __stdcall Mesh_Displace(KOp *,GenMesh *msh,GenBitmap *bmp,sInt mask,sF323 ampli);
 GenMesh * __stdcall Mesh_Bevel(KOp *,GenMesh *msh,sInt mask,sF32 elev,sF32 pull,sInt mode);
 GenMesh * __stdcall Mesh_Perlin(KOp *,GenMesh *msh,sInt mask,sFSRT srt,sF323 ampl);
-GenMesh * __stdcall Mesh_Add(sInt count,GenMesh *msh,...);
+GenMesh * __stdcall Mesh_Add(sInt count,K_VARIABLE_INPUT(GenMesh,meshArgs));
 GenMesh * __stdcall Mesh_DeleteFaces(GenMesh *msh,sInt mask);
 GenMesh * __stdcall Mesh_BeginRecord(GenMesh *msh);
 GenMesh * __stdcall Mesh_SelectRandom(GenMesh *msh,sU32 dmask,sInt dmode,sU32 ratio,sInt seed);
@@ -493,7 +493,7 @@ GenMesh * __stdcall Mesh_Color(GenMesh *msh,sF323 pos,sF322 dir,sU32 color,sF32 
 GenMesh * __stdcall Mesh_BendS(GenMesh *msh,sF323 anchor,sF323 rotate,sF32 len,KSpline *spline);
 GenMesh * __stdcall Mesh_LightSlot(sF323 pos,sU32 color,sF32 amplify,sF32 range);
 GenMesh * __stdcall Mesh_ShadowEnable(GenMesh *mesh,sBool enable);
-GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,GenMesh *inMesh,...);
+GenMesh * __stdcall Mesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,K_VARIABLE_INPUT(GenMesh,inMeshArgs));
 
 GenSimpleMesh * __stdcall Mesh_BSP(GenMesh *mesh);
 

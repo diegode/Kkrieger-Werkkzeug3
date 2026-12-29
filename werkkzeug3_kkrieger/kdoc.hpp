@@ -324,7 +324,11 @@ public:
   void RestoreMatrix(sMatrix &save);              // clean it up;
 
   // internal state
+#if sMACOS
+  sGrowableMemStack Mem;
+#else
   sMemStack Mem;                  // memory for all kinds of structures
+#endif
   sVector Stack[KK_MAXVARSAVE];   // save modified variables here for rollback
   sU8 StackAdr[KK_MAXVARSAVE];    // save it here. 
   sInt Index;                     // for stack
@@ -384,19 +388,28 @@ public:
 
 /****************************************************************************/
 
+#if sMACOS
+#include "../macos/operator_call.hpp"
+#else
+typedef sU32 KOpArg;
+typedef void *KOperatorHandler;
+#define K_VARIABLE_INPUT(type,name) type *name,...
+#define K_INPUT_AT(type,name,index) (&name)[index]
+#endif
+
 struct KClass                     // Operator class
 {
   sU32 Convention;                // calling convention +flag 0x10000000 (varinputs)
   sChar *Packing;                 // packing string
-  void *InitHandler;              // initialize operator
-  void *ExecHandler;              // execute operator
+  KOperatorHandler InitHandler;              // initialize operator
+  KOperatorHandler ExecHandler;              // execute operator
 }; // =16 bytes
 
 struct KHandler                   // Operator handler
 {
   sInt Id;                        // operator id
-  void *InitHandler;              // initialize operator
-  void *ExecHandler;              // execute operator
+  KOperatorHandler InitHandler;              // initialize operator
+  KOperatorHandler ExecHandler;              // execute operator
 };
 
 extern KHandler KHandlers[];
@@ -417,8 +430,8 @@ struct KOp                        // Operator
   sInt CacheCount;                // on creation set to output-count, then reduced with each link
   sInt WheelSpeed;                // used only for spinning wheels in the gui...
   KEvent *FirstEvent;             // list of active events for this operator
-  void *InitHandler;              // the actual code
-  void *ExecHandler;              // the actual code
+  KOperatorHandler InitHandler;              // the actual code
+  KOperatorHandler ExecHandler;              // the actual code
   sInt CalcError;                 // could not calculate cache
   sU32 Convention;                // calling conventions for code
   sU32 ChangeMask;                // which inputs don't update the "change" bit?
@@ -532,7 +545,7 @@ public:
 
   class WerkOp *Werk;             // backlink to werkop. no refcount, no nothing. just do it right
 #else
-  void AddInput(KOp *op)                {Input[InputCount++] = op;}
+  void AddInput(KOp *op)                {sVERIFY(InputCount<InputMax); Input[InputCount++] = op;}
   void AddOutput(KOp *op)               {OutputCount++;}
   void SetLink(sInt i,KOp *op)          {Link[i]=op;}
   void SetString(sInt i,sChar *s)       {String[i]=s;}
@@ -588,7 +601,11 @@ struct KSpline
 
 struct KDoc
 {
+#if sMACOS
+  void Init(const sU8 *&data,sInt size);
+#else
   void Init(const sU8 *&data);
+#endif
   void Exit();
 
   sU8 *SongData;                  // only set in player

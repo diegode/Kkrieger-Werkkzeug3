@@ -198,8 +198,11 @@ GenOverlayManagerClass::GenOverlayManagerClass()
     //{ 10,9,sTF_A8R8G8B8 },
     {  4,4,sTF_A8R8G8B8 },
     {  9,8,sTF_A8R8G8B8 },
-    //{  8,7,sTF_A8R8G8B8 },
+#if KKRIEGER_2004
+    {  8,7,sTF_A8R8G8B8 },
+#else
     {  4,4,sTF_A8R8G8B8 },
+#endif
     { 10,9,sTF_A8R8G8B8 },
   };
   static sInt colorcomb[] =
@@ -663,11 +666,11 @@ void GenOverlayManagerClass::Quad(sFRect *coord,sFRect *uv,sF32 z)
 {
   sVertexTSpace3 *vd;
   sSystem->GeoBegin(GeoTSpace,4,0,(sF32 **)&vd,0);
-  sSystem->GeoEnd(GeoTSpace);
   vd[0].Init(coord->x0*2-1, 1-coord->y0*2,z,0, uv->x0,uv->y0);
   vd[1].Init(coord->x1*2-1, 1-coord->y0*2,z,0, uv->x1,uv->y0);
   vd[2].Init(coord->x1*2-1, 1-coord->y1*2,z,0, uv->x1,uv->y1);
   vd[3].Init(coord->x0*2-1, 1-coord->y1*2,z,0, uv->x0,uv->y1);
+  sSystem->GeoEnd(GeoTSpace);
   sSystem->GeoDraw(GeoTSpace);
 }
 
@@ -895,13 +898,11 @@ GenIPP * __stdcall Init_IPP_Layer2D(GenIPP *in,GenMaterial *mtrl,sInt size,sF324
   return new GenIPP;
 }
 
-GenIPP * __stdcall Init_IPP_Select(sInt count,GenIPP *in,...)
+GenIPP * __stdcall Init_IPP_Select(sInt count,K_VARIABLE_INPUT(GenIPP,inArgs))
 {
-  GenIPP **inp;
   sInt i;
-  inp = &in;
   for(i=0;i<count;i++)
-    inp[i]->Release();
+    K_INPUT_AT(GenIPP,inArgs,i)->Release();
   return new GenIPP;
 }
 
@@ -1067,6 +1068,11 @@ void __stdcall Exec_IPP_Viewport(KOp *parent,KEnvironment *kenv,sInt size,sInt f
       Engine->SetViewProject(kenv->CurrentCam);
 
       op->Exec(kenv);
+#if KKRIEGER_2004
+      // The released viewport gets its camera from the scene it just ran.
+      kenv->CurrentCam.CameraSpace = kenv->GameCam.CameraSpace;
+      baseCam = kenv->CurrentCam.CameraSpace.l;
+#endif
 #ifdef _DOPE
       if(!GenOverlayManager->EnableIPP && GenOverlayManager->ForceResolution == 3)
         rt = GenOverlayManager->Alloc(parent,GENOVER_RTSIZES,ocount);

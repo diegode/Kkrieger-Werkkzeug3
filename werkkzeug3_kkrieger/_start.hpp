@@ -931,7 +931,11 @@ struct sSystem_
   void FontCharWidth(sInt ch,sInt *widths);                // get char width (with kerning)
   void FontPrint(sInt x,sInt y,const sChar *string,sInt count); // print
   void FontPrint(sInt x,sInt y,const sU16 *string,sInt count); // print
+#if sMACOS
+  sU32 *FontBitmap();
+#else
   sU32 *FontBitmap() { return FontMem; }                  // return font bitmap
+#endif
   void FontEnd();                                         // delete bitmap.
 
 // graphics
@@ -979,7 +983,11 @@ struct sSystem_
   void PrintShader(const sU32 *shader);
 #endif
 
+#if sMACOS
+  sInt MtrlAddSetup(const sU32 *states,const sU32 *vs,const sU32 *ps,const sInt *textures=nullptr,sInt textureCount=0);
+#else
   sInt MtrlAddSetup(const sU32 *states,const sU32 *vs,const sU32 *ps);
+#endif
   void MtrlAddRefSetup(sInt sid);
   void MtrlRemSetup(sInt sid);
   void MtrlClearCaches();

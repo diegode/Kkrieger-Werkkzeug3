@@ -2748,7 +2748,7 @@ void Engine_::AddSectorJob(GenScene *sector,KOp *sectorData,const sMatrix &matri
 
 void Engine_::ProcessPortals(KEnvironment *kenv,KKriegerCell *observerCell)
 {
-#if !sINTRO // no portal culling in intros
+#if !sINTRO || sMACOS // The legacy .kkrieger level uses sector operators.
   sFRect unitBox;
   unitBox.Init(-1,-1,1,1);
 
@@ -3182,6 +3182,12 @@ void Engine_::BuildPaintJobs()
     
     PaintJob *pjob = Mem.Alloc<PaintJob>();
     pjob->SortKey = (passIndex << 24) | (effect->Usage << 16);
+#if KKRIEGER_2004
+    // Sort post-light effects with meshes of the same usage. Otherwise the
+    // specular pass adds the constant alpha of each particle's entire quad.
+    if(effect->Usage>ENGU_LIGHT)
+      pjob->SortKey |= (MAXLIGHT-1) << 20;
+#endif
     pjob->JobId = -1;
     pjob->Light = 0;
     pjob->EffJob = job;
@@ -3228,7 +3234,7 @@ void Engine_::BuildPaintJobs()
           continue;
 
         sInt jobId = meshMat->JobIds[j];
-        sInt materialId = sInt(pass) >> 3; // FIXME
+        sInt materialId = (reinterpret_cast<sDInt>(pass) >> 3) & 0xffff;
         sInt matrixId = mesh->Jobs[jobId].AnimMatrix;
 
         if(matrixId == -1 || animBase == -1)

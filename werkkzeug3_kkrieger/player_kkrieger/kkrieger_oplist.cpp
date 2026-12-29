@@ -9,6 +9,89 @@
 #include "geneffect.hpp"
 #include "kkriegergame.hpp"
 
+#if sMACOS
+namespace
+{
+  GenMesh *LegacyCylinder(sInt tx,sInt ty,sInt mode,sInt tz)
+  {
+    return Mesh_Cylinder(tx,ty,mode,tz,0);
+  }
+
+  GenIPP *LegacyViewportInit(GenScene *scene,sInt size,sInt flags,sU32 color,sF323 rot,sF323 pos,
+    sF32 farclip,sF32 nearclip,sF32 centerx,sF32 centery,sF32 zoomx,sF32 zoomy,
+    sU32 fogc,sF32 fogend,sF32 fogst,sInt outputs)
+  {
+    return Init_IPP_Viewport(scene,nullptr,size,flags,color,rot,pos,farclip,nearclip,centerx,centery,
+      zoomx,zoomy,fogc,fogend,fogst,0,1,0,0,1,1,outputs);
+  }
+
+  void LegacyViewportExec(KOp *op,KEnvironment *env,sInt size,sInt flags,sU32 color,sF323 rot,sF323 pos,
+    sF32 farclip,sF32 nearclip,sF32 centerx,sF32 centery,sF32 zoomx,sF32 zoomy,
+    sU32 fogc,sF32 fogend,sF32 fogst,sInt outputs)
+  {
+    Exec_IPP_Viewport(op,env,size,flags,color,rot,pos,farclip,nearclip,centerx,centery,
+      zoomx,zoomy,fogc,fogend,fogst,0,1,0,0,1,1,outputs);
+  }
+
+#if KKRIEGER_2004
+  GenIPP *ReleaseViewportInit(GenScene *scene,sInt size,sInt outputs)
+  {
+    return LegacyViewportInit(scene,size,7,0,{},{},4096,0.125f,0,0,1,1,0,4096,0,outputs);
+  }
+
+  void ReleaseViewportExec(KOp *op,KEnvironment *env,sInt size,sInt outputs)
+  {
+    LegacyViewportExec(op,env,size,7,0,{},{},4096,0.125f,0,0,1,1,0,4096,0,outputs);
+  }
+#endif
+
+  void LegacyPrintExec(KOp *op,KEnvironment *env,sInt flags,sF32 width,sF32 height,sF32 spaceX,
+    sF32 spaceY,sF32 radius,sChar *text)
+  {
+    // The old print operator stored its horizontal centering flag in bit zero.
+    const sInt center = (flags&1)<<8;
+    Exec_Effect_Print(op,env,(flags&~1)|center,width,height,spaceX,spaceY,radius,text);
+  }
+}
+
+void SetLegacyKkriegerHandler(int id,KClass &op)
+{
+#if KKRIEGER_2004
+  // The packing string controls disk reads. Expand only the native storage
+  // and call layout here. KOp::Init zeroes the extra argument slots.
+  switch(id)
+  {
+  case 0x10: op.Convention |= OPC_KENV; break;
+  case 0x11: // Two scene inputs (alive and death), plus a projectile link.
+    op.Convention = (op.Convention & ~0xf00u) | 0x200;
+    break;
+  case 0x2c: op.Convention += 2; break; // output width and height
+  case 0x31: op.Convention |= OPC_KOP; op.Convention++; break; // line spacing
+  case 0x61: op.Convention++; break; // print radius
+  case 0x64: op.Convention++; break; // particle flags
+  case 0xe0: op.Convention |= OPC_ALTINIT; break;
+  case 0xea: op.ExecHandler = Exec_Misc_Nop; break;
+  case 0xf0:
+    op.InitHandler = ReleaseViewportInit;
+    op.ExecHandler = ReleaseViewportExec;
+    break;
+  }
+#endif
+  // Mesh_Multiply serializes a trailing word beyond its 17 handler arguments.
+  if(id==0x95 && OPC_GETDATA(op.Convention)==17)
+    op.Convention++;
+  if(id==0x61)
+    op.ExecHandler = LegacyPrintExec;
+  if(id==0x82 && OPC_GETDATA(op.Convention)==4)
+    op.InitHandler = LegacyCylinder;
+  if(id==0xf0 && OPC_GETDATA(op.Convention)==18)
+  {
+    op.InitHandler = LegacyViewportInit;
+    op.ExecHandler = LegacyViewportExec;
+  }
+}
+#endif
+
  
 KHandler KHandlers[] =
 {
@@ -141,6 +224,9 @@ KHandler KHandlers[] =
   0xd2, Init_Scene_MatHack,     Exec_Scene_MatHack,         // link material for animation
 
   // ipp
+#if KKRIEGER_2004
+  0xe0, Init_Misc_Nop,          Exec_Misc_Nop,              // single scene input
+#endif
   0xe2, Init_IPP_Copy,          Exec_IPP_Copy,              // copy
   0xe3, Init_IPP_Blur,          Exec_IPP_Blur,              // blur
 //  0xe4, Init_IPP_Crashzoom,     Exec_IPP_Crashzoom,         // crashzoom

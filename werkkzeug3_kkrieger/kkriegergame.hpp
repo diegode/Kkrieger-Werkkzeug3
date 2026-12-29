@@ -329,6 +329,9 @@ struct KKriegerMonster                      // a monster
   sInt State;                               // KMS_???
   sInt WalkStyle;
   sInt WeaponKind;
+#if KKRIEGER_2004
+  KOp *ShotEvent;
+#endif
   KSpline *Spline;
 
   sVector MagnetForce;                      // abstossung der monster gegeneinander
@@ -450,6 +453,9 @@ struct KKriegerGame
   sInt FlyMode;                             // toggle "fly" mode with 'y'
   sBool OnGround;
   sBool ResetByOp;
+#if KKRIEGER_2004
+  sU32 RestartCount;
+#endif
   sInt JumpTimer;
   sU32 LastCancel;
   sInt LastTime;

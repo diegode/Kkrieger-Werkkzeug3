@@ -547,6 +547,11 @@ sBool sMaterial11::Compile()
     flags = Combiner[i];
     codegenData[i+30] = pssrc13[i];
     codegenData[i+43] = psalpha13[flags & 0x00f];
+#if KKRIEGER_2004
+    // The final LRP uses (1 - HUD alpha) as the weight of the world.
+    if((flags & 0x00f0)==sMCOA_LERP && (flags & sMCA_INVERTA))
+      codegenData[i+43] |= XS_COMP;
+#endif
   }
 
   // compile vertex shader
@@ -733,7 +738,11 @@ sBool sMaterial11::Compile()
 
   if(!error)
   {
+#if sMACOS
+    Setup = sSystem->MtrlAddSetup(states,vs,ps,TexUse,4);
+#else
     Setup = sSystem->MtrlAddSetup(states,vs,ps);
+#endif
     if(Setup == sINVALID)
       error = 1;
   }

@@ -253,7 +253,7 @@ GenMinMesh * __stdcall MinMesh_Kopuli();
 // special
 
 GenMinMesh * __stdcall MinMesh_MatLink(GenMinMesh *mesh,GenMaterial *mtrl,sInt mask,sInt pass);
-GenMinMesh * __stdcall MinMesh_Add(sInt count,GenMinMesh *msh,...);
+GenMinMesh * __stdcall MinMesh_Add(sInt count,K_VARIABLE_INPUT(GenMinMesh,meshArgs));
 GenMinMesh * __stdcall MinMesh_SelectAll(GenMinMesh *msh,sU32 mode);
 GenMinMesh * __stdcall MinMesh_SelectCube(GenMinMesh *msh,sInt dmode,sF323 center,sF323 size);
 GenMinMesh * __stdcall MinMesh_DeleteFaces(GenMinMesh *msh);
@@ -261,7 +261,7 @@ GenMinMesh * __stdcall MinMesh_Invert(GenMinMesh *msh);
 GenMinMesh * __stdcall MinMesh_MatLinkId(GenMinMesh *mesh,GenMaterial *mtrl,sInt id,sInt pass);
 GenMinMesh * __stdcall MinMesh_Pipe(GenSpline *spline_,GenMinMesh *mesh0_,GenMinMesh *mesh1_,GenMinMesh *mesh2_,sInt flags,sF32 texzoom,sF32 ringdist);
 GenMinMesh * __stdcall MinMesh_Multiply(KOp *,GenMinMesh *msh,sFSRT srt,sInt count,sInt mode,sF32 tu,sF32 tv,sF323 lrot,sF32 extrude);
-GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,GenMinMesh *inMesh,...);
+GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,K_VARIABLE_INPUT(GenMinMesh,inMeshArgs));
 GenMinMesh * __stdcall MinMesh_SelectLogic(GenMinMesh *msh,sInt mode);
 
 // geometry modifiers

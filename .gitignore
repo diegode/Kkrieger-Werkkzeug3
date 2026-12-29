@@ -398,3 +398,7 @@ FodyWeavers.xsd
 *.sln.iml
 
 *.swp
+
+# macOS
+.DS_Store
+/.macos-build/

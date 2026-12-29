@@ -1895,12 +1895,13 @@ GenMinMesh * __stdcall MinMesh_MatLinkId(GenMinMesh *mesh,GenMaterial *mtrl,sInt
 
 /****************************************************************************/
 
-GenMinMesh * __stdcall MinMesh_Add(sInt count,GenMinMesh *mesh,...)
+GenMinMesh * __stdcall MinMesh_Add(sInt count,K_VARIABLE_INPUT(GenMinMesh,meshArgs))
 {
+  GenMinMesh *mesh = K_INPUT_AT(GenMinMesh,meshArgs,0);
   if(CheckMinMesh(mesh)) return 0;
   for(sInt i=1;i<count;i++)
   {
-    GenMinMesh *b = (&mesh)[i];
+    GenMinMesh *b = K_INPUT_AT(GenMinMesh,meshArgs,i);
     mesh->Add(b);
     b->Release();
   }
@@ -2106,6 +2107,7 @@ GenMinMesh * __stdcall MinMesh_Perlin(GenMinMesh *mesh,sInt mask,sFSRT srt,sF323
   sMatrix mat; mat.InitSRT(srt.v);
   sVector amp; amp.Init(ampl.x,ampl.y,ampl.z,0);
 
+  #if !sMACOS
   sInt oldcw;
 
   // setup fpu: single precision, round towards neg. infinity
@@ -2127,6 +2129,7 @@ GenMinMesh * __stdcall MinMesh_Perlin(GenMinMesh *mesh,sInt mask,sFSRT srt,sF323
     pop     eax;
   }
 #endif
+#endif
 
 	for(sInt i=0;i<mesh->Vertices.Count;i++)
 	{
@@ -2143,7 +2146,11 @@ GenMinMesh * __stdcall MinMesh_Perlin(GenMinMesh *mesh,sInt mask,sFSRT srt,sF323
       t0.Rotate34(mat,pos);
       for(sInt j=0;j<3;j++)
       {
+#if sMACOS
+        is[j] = static_cast<sInt>(std::floor(t0[j]));
+#else
         is[j] = sFtol(t0[j]);   // integer coordinate
+#endif
         fs[j] = t0[j] - is[j];  // fractional part
         is[j] &= 255;           // integer grid wraps round 256
         fs[j] = fs[j]*fs[j]*fs[j]*(10.0f+fs[j]*(6.0f*fs[j]-15.0f));
@@ -2176,6 +2183,7 @@ GenMinMesh * __stdcall MinMesh_Perlin(GenMinMesh *mesh,sInt mask,sFSRT srt,sF323
     }
 	}
 
+  #if !sMACOS
   // restore fpu state
 #ifdef __GNUC__
   asm (
@@ -2187,6 +2195,7 @@ GenMinMesh * __stdcall MinMesh_Perlin(GenMinMesh *mesh,sInt mask,sFSRT srt,sF323
   {
     fldcw   [oldcw];
   }
+#endif
 #endif
 
   mesh->ChangeGeo();
@@ -4158,7 +4167,7 @@ GenMinMesh * __stdcall MinMesh_Multiply(KOp *,GenMinMesh *mesh,sFSRT srt,sInt co
 	return out;
 }
 
-GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,GenMinMesh *inMesh,...)
+GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1,sInt3 count2,sF323 translate2,sInt random,sInt3 count3,sF323 translate3,sInt inCount,K_VARIABLE_INPUT(GenMinMesh,inMeshArgs))
 {
   if(!inCount)
     return 0;
@@ -4199,7 +4208,7 @@ GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1
                   {
                     start = mesh->Vertices.Count;
 
-                    GenMinMesh *in = (&inMesh)[sMin<sInt>(sGetRnd(inCount+random),inCount-1)];
+                    GenMinMesh *in = K_INPUT_AT(GenMinMesh,inMeshArgs,sMin<sInt>(sGetRnd(inCount+random),inCount-1));
                     mesh->Add(in);
 
                     xform.l.x = x1 * translate1.x + x2 * translate2.x + x3 * translate3.x;
@@ -4225,7 +4234,7 @@ GenMinMesh * __stdcall MinMesh_Multiply2(sInt seed,sInt3 count1,sF323 translate1
   }
 
   for(sInt i=0;i<inCount;i++)
-    (&inMesh)[i]->Release();
+    K_INPUT_AT(GenMinMesh,inMeshArgs,i)->Release();
 
   return mesh;
 }

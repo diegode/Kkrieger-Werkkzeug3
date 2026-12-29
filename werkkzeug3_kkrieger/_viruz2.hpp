@@ -33,6 +33,9 @@ public:
 	// returns  : flag if succeeded
 	//
 	sBool Open (const void *a_v2mptr, sU32 a_samplerate=44100);
+#if sMACOS
+  sBool OpenSized(const void *data,sInt size,sU32 samplerate=44100);
+#endif
 
 
 	// closes player
@@ -204,6 +207,9 @@ private:
 	sU8         m_midibuf[4096];
 	sF32        m_fadeval;
 	sF32        m_fadedelta;
+#if sMACOS
+  sU8 *ConvertedData = nullptr;
+#endif
 
 	// internal methods
 

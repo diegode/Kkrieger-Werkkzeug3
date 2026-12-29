@@ -260,6 +260,19 @@ void ExecSceneInput(KOp *parent,KEnvironment *kenv,sInt i)
           return;
       }
 #endif
+#if KKRIEGER_2004
+      // The title cards animate a material linked to the mesh, sometimes
+      // beneath a mesh transform. Evaluate it while the event time is in scope.
+      if(kenv->CurrentEvent && kenv->Game->Switches[KGS_GAME]==KGS_GAME_INTRO)
+      {
+        for(KOp *mesh=op;mesh;mesh=mesh->GetInput(0))
+        {
+          KOp *material = mesh->GetLink(0);
+          if(material && material->ExecHandler==Exec_Material_Material && material->GetAnimCode()[0]!=KA_END)
+            material->Exec(kenv);
+        }
+      }
+#endif
       Engine->AddPaintJob(drawMesh,kenv->ExecStack.Top(),kenv->Var[KV_TIME].x,RenderPassAdjust);
     }
     else
@@ -273,7 +286,14 @@ void ExecSceneInput(KOp *parent,KEnvironment *kenv,sInt i)
 
 /****************************************************************************/
 
-void ExecSceneInputs(KOp *parent,KEnvironment *kenv,sF32 *srt)
+static void StoreSRT(sF32 *destination,sF323 scale,sF323 rotation,sF323 translation)
+{
+  const sF32 values[] = {scale.x,scale.y,scale.z,rotation.x,rotation.y,rotation.z,
+    translation.x,translation.y,translation.z};
+  sCopyMem(destination,values,sizeof(values));
+}
+
+void ExecSceneInputs(KOp *parent,KEnvironment *kenv,const sF32 *srt)
 {
   sInt i,max;
   GenScene *scene;
@@ -306,19 +326,21 @@ GenScene * __stdcall Init_Scene_Scene(GenMesh *mesh,sF323 s,sF323 r,sF323 t,sBoo
 
   scene = MakeScene(mesh);
   if(scene)
-    sCopyMem(scene->SRT,&s.x,9*4);
+    StoreSRT(scene->SRT,s,r,t);
 
   return scene;
 }
 
 void __stdcall Exec_Scene_Scene(KOp *op,KEnvironment *kenv,sF323 s,sF323 r,sF323 t,sBool lightmap)
 {
-  ExecSceneInputs(op,kenv,&s.x);
+  sF32 srt[9];
+  StoreSRT(srt,s,r,t);
+  ExecSceneInputs(op,kenv,srt);
 }
 
 /****************************************************************************/
 
-GenScene * __stdcall Init_Scene_Add(sInt count,GenScene *s0,...)
+GenScene * __stdcall Init_Scene_Add(sInt count,K_VARIABLE_INPUT(GenScene,s0Args))
 {
   GenScene *scene,*add;
   sInt i;
@@ -326,7 +348,7 @@ GenScene * __stdcall Init_Scene_Add(sInt count,GenScene *s0,...)
   scene = new GenScene;
   for(i=0;i<count;i++)
   {
-    add = MakeScene((&s0)[i]);
+    add = MakeScene(K_INPUT_AT(GenScene,s0Args,i));
     if(add)
       *scene->Childs.Add() = add;
   }
@@ -351,7 +373,7 @@ GenScene * __stdcall Init_Scene_Multiply(GenScene *add,sF323 s,sF323 r,sF323 t,s
   scene = new GenScene;
   *scene->Childs.Add() = add;
   scene->Count = count;
-  sCopyMem(scene->SRT,&s.x,9*4);
+  StoreSRT(scene->SRT,s,r,t);
 
   return scene;
 }
@@ -363,7 +385,9 @@ void __stdcall Exec_Scene_Multiply(KOp *op,KEnvironment *kenv,sF323 s,sF323 r,sF
   sVector save;
 
   kenv->ExecStack.Dup();
-  mat.InitSRT(&s.x);
+  sF32 srt[9];
+  StoreSRT(srt,s,r,t);
+  mat.InitSRT(srt);
   save = kenv->Var[KV_SELECT];
   for(i=0;i<count;i++)
   {
@@ -386,7 +410,9 @@ GenScene * __stdcall Init_Scene_Transform(GenScene *add,sF323 s,sF323 r,sF323 t)
 
 void __stdcall Exec_Scene_Transform(KOp *op,KEnvironment *kenv,sF323 s,sF323 r,sF323 t)
 {
-  ExecSceneInputs(op,kenv,&s.x);
+  sF32 srt[9];
+  StoreSRT(srt,s,r,t);
+  ExecSceneInputs(op,kenv,srt);
 }
 
 /****************************************************************************/
@@ -433,7 +459,11 @@ void __stdcall Exec_Scene_Light(KOp *op,KEnvironment *kenv,sF323 r,sF323 t,sU32 
   light.Amplify = amplify;
   light.Range = range;
   light.Event = kenv->CurrentEvent;
+#if sMACOS
+  light.Id = op->OpId+1;
+#else
   light.Id = (sInt) op;
+#endif
 
   Engine->AddLightJob(light);
 
@@ -448,7 +478,7 @@ GenScene * __stdcall Init_Scene_Camera(sF323 s,sF323 r,sF323 t)
   GenScene *scene;
 
   scene = new GenScene;
-  sCopyMem(scene->SRT,&s.x,9*4);
+  StoreSRT(scene->SRT,s,r,t);
 
   return scene;
 }
@@ -459,16 +489,13 @@ void __stdcall Exec_Scene_Camera(KOp *op,KEnvironment *kenv,sF323 s,sF323 r,sF32
   
 #if !sPLAYER
   if(!GenOverlayManager->LinkEdit)
-  {
-    mat.InitSRT(&s.x);
-    kenv->GameCam.CameraSpace.MulA(mat,kenv->ExecStack.Top());
-  }
-#else
-  {
-    mat.InitSRT(&s.x);
-    kenv->GameCam.CameraSpace.MulA(mat,kenv->ExecStack.Top());
-  }
 #endif
+  {
+    sF32 srt[9];
+    StoreSRT(srt,s,r,t);
+    mat.InitSRT(srt);
+    kenv->GameCam.CameraSpace.MulA(mat,kenv->ExecStack.Top());
+  }
 }
 
 /****************************************************************************/
@@ -619,7 +646,7 @@ struct WalkMem : public KInstanceMem
   sInt DeviationFlag;
   sInt InitSteps;
   sVector FootDelta[8];         // position of the foot-contact point relative to body
-} *mem;
+};
 
 void __stdcall Exec_Scene_Walk(KOp *op,KEnvironment *kenv,
   sU32 Flags,sInt FootCount,sF32 StepTresh,sF32 RunLowTresh,sF32 RunHighTresh,
@@ -669,7 +696,7 @@ void __stdcall Exec_Scene_Walk(KOp *op,KEnvironment *kenv,
 // init instance storage
   sMatrix &matrix = kenv->ExecStack.Top();
 
-  mem = kenv->GetInst<WalkMem>(op);
+  WalkMem *mem = kenv->GetInst<WalkMem>(op);
   if(mem->Reset || (Flags&0x100) || kenv->TimeReset)
   {
 //    cell = 0;
@@ -677,10 +704,12 @@ void __stdcall Exec_Scene_Walk(KOp *op,KEnvironment *kenv,
 //      cell = kenv->Game->FindCell(matrix.l);
     sum.Init();
     mem->FootCenter.Init();
+    const sF323 feet[] = { l0,l1,l2,l3,l4,l5,l6,l7 };
+    sVERIFY(FootCount>0 && FootCount<=8);
     mem->InitSteps = FootCount*2;
     for(i=0;i<FootCount;i++)
     {
-      mem->FootDelta[i].Init((&l0)[i].x,(&l0)[i].y,(&l0)[i].z,0);
+      mem->FootDelta[i].Init(feet[i].x,feet[i].y,feet[i].z,0);
       v.Add3(matrix.l,mem->FootDelta[i]);
       v.w = 0;
       mem->FootOld[i] = mem->FootNew[i] = v;
@@ -1205,6 +1234,33 @@ void __stdcall Exec_Scene_Physic(KOp *op,KEnvironment *kenv,sInt flags,sF323 spe
   //mat = save;
   mat = kenv->ExecStack.Top();
   speed.Rotate3(mat);
+#if KKRIEGER_2004
+  if(monsterevent)
+  {
+    // Capture the authored muzzle transform once. Subsequent frames get the
+    // simulated world matrix from AddEvents and must not apply the offset twice.
+    for(sInt i=0;i<kenv->Game->Shots.Count;i++)
+    {
+      KKriegerShot &shot = kenv->Game->Shots[i];
+      if(shot.Event!=monsterevent)
+        continue;
+      if(shot.Mode<0)
+      {
+        shot.Mode = (flags&3)+1;
+        shot.Matrix = mat;
+        shot.OldPos.Sub4(mat.l,speed);
+        if(shot.Mode==2)
+        {
+          shot.Tensor.InitRnd();
+          shot.Tensor.Scale3(0.01f);
+          shot.Tensor.w = 0;
+        }
+      }
+      mat = shot.Matrix;
+      break;
+    }
+  }
+#endif
   mem = kenv->GetInst<PhysicMem>(op);
   m1.Init();
 #pragma lekktor(off)

@@ -19,7 +19,9 @@ KOp *KOpCurrent = 0;
 #define sUSE_TIME_OF_YEAR 1
 #define sOP_PERFORMANCE 0
 
-#if sUSE_TIME_OF_YEAR
+#if sMACOS
+#include <ctime>
+#elif sUSE_TIME_OF_YEAR
 struct SYSTEMTIME
 {
   sU16 wYear;
@@ -224,10 +226,12 @@ sInt KOp::Calc(KEnvironment *env,sInt flags)
   if(flags & KCF_PRECALC)
   {
     for(sInt j=0;j<GetInputCount();j++)
-      GetInput(j)->CalcUsed();
+      if(KOp *input = GetInput(j))
+        input->CalcUsed();
 
     for(sInt j=0;j<GetLinkMax();j++)
-      GetLink(j)->CalcUsed();
+      if(KOp *link = GetLink(j))
+        link->CalcUsed();
 
     sSystem->Progress(PrecalcCount,PrecalcMax);
     if(changed)
@@ -241,6 +245,7 @@ sInt KOp::Calc(KEnvironment *env,sInt flags)
 
 #pragma warning(disable : 4731)   // EPB CHANGED WARNING
 
+#if !sMACOS
 static sInt CallCode(sInt code,sInt *para,sInt count)
 {
   sInt result;
@@ -295,13 +300,15 @@ static sInt CallCode(sInt code,sInt *para,sInt count)
   return result; 
 }
 
+#endif
+
 #pragma warning(default : 4731)
 
 /****************************************************************************/
 
 KObject *KOp::Call(KEnvironment *kenv)
 {
-  sU32 data[KK_MAXINPUT+128];
+  KOpArg data[KK_MAXINPUT+128];
   sInt p,pNoPara;
   sInt i,max;
   KObject *o;
@@ -318,11 +325,11 @@ KObject *KOp::Call(KEnvironment *kenv)
 
   if(Convention&(OPC_KOP|OPC_ALTINIT))
   {
-    data[p++] = (sU32) this;
+    data[p++] = reinterpret_cast<KOpArg>(this);
   }
   if(Convention&OPC_KENV)
   {
-    data[p++] = (sU32) kenv;
+    data[p++] = reinterpret_cast<KOpArg>(kenv);
   }
 
   pNoPara = p;
@@ -340,7 +347,7 @@ KObject *KOp::Call(KEnvironment *kenv)
         error = 1;
       else
         o->AddRef();
-      data[p++] = (sU32) o;
+      data[p++] = reinterpret_cast<KOpArg>(o);
     }
     else
     {
@@ -355,14 +362,14 @@ KObject *KOp::Call(KEnvironment *kenv)
   {
     if(Convention & OPC_DONTCALLLINK)
     {
-      data[p++] = (sU32) Link[i];
+      data[p++] = reinterpret_cast<KOpArg>(Link[i]);
     }
     else
     {
       o = (Link[i] ? Link[i]->Cache : 0);
       if(o)
         o->AddRef();
-      data[p++] = (sU32) o;
+      data[p++] = reinterpret_cast<KOpArg>(o);
     }
   }
 
@@ -376,13 +383,13 @@ KObject *KOp::Call(KEnvironment *kenv)
 
   max = OPC_GETSTRING(Convention);
   for(i=0;i<max;i++)
-    data[p++] = (sU32) GetString(i);
+    data[p++] = reinterpret_cast<KOpArg>(GetString(i));
 
 // splines
 
   max = OPC_GETSPLINE(Convention);
   for(i=0;i<max;i++)
-    data[p++] = (sU32) GetSpline(i);
+    data[p++] = reinterpret_cast<KOpArg>(GetSpline(i));
 
 // outputcount
 
@@ -399,7 +406,7 @@ KObject *KOp::Call(KEnvironment *kenv)
       if(Input[i] && Input[i]->Cache && p<KK_MAXINPUT+128)
       {
         Input[i]->Cache->AddRef();
-        data[p++] = (sU32) Input[i]->Cache;
+        data[p++] = reinterpret_cast<KOpArg>(Input[i]->Cache);
       }
       else
         error = 1;
@@ -431,14 +438,22 @@ KObject *KOp::Call(KEnvironment *kenv)
     if(Convention&OPC_ALTINIT)
       p = pNoPara;
 
+#if sMACOS
+    result = InitHandler(data,p,OpId);
+#else
     result = (KObject *)CallCode((sInt)InitHandler,(sInt *)data,p);
+#endif
   }
 #else
   {
     if(Convention&OPC_ALTINIT)
       p = pNoPara;
 
+#if sMACOS
+    result = InitHandler(data,p,OpId);
+#else
     result = (KObject *)CallCode((sInt)InitHandler,(sInt *)data,p);
+#endif
   }
 #endif
 
@@ -511,7 +526,7 @@ void KOp::ExecWithNewMem(KEnvironment *kenv,KInstanceMem **link)
 
 void KOp::Exec(KEnvironment *kenv)
 {
-  sU32 data[KK_MAXINPUT+128];
+  KOpArg data[KK_MAXINPUT+128];
   sInt p;
   sInt i,max;
   sInt pops;
@@ -552,32 +567,42 @@ void KOp::Exec(KEnvironment *kenv)
 
   if(Convention&OPC_ALTEXEC)
   {
+#if sMACOS
+    data[0] = reinterpret_cast<KOpArg>(this);
+    data[1] = reinterpret_cast<KOpArg>(kenv);
+    ExecHandler(data,2,OpId);
+#else
     ((void (__stdcall *)(KOp *,KEnvironment *))ExecHandler)(this,kenv);
+#endif
   }
   else
   {
 
 // parameter-case
 
-    data[p++] = (sU32) this;              // obligatorische parameter
-    data[p++] = (sU32) kenv;              
+    data[p++] = reinterpret_cast<KOpArg>(this);              // obligatorische parameter
+    data[p++] = reinterpret_cast<KOpArg>(kenv);
 
     max = OPC_GETDATA(Convention);        // normal parameters
-    sCopyMem(data+p,GetAnimPtrU(0),max*sizeof(sU32));
-    p += max;
+    for(i=0;i<max;i++)
+      data[p++] = *GetAnimPtrU(i);
 
     max = OPC_GETSTRING(Convention);      // strings
     for(i=0;i<max;i++)
-      data[p++] = (sU32) GetString(i);
+      data[p++] = reinterpret_cast<KOpArg>(GetString(i));
 
     max = OPC_GETSPLINE(Convention);      // splines
     for(i=0;i<max;i++)
-      data[p++] = (sU32) GetSpline(i);
+      data[p++] = reinterpret_cast<KOpArg>(GetSpline(i));
 
     if(Convention&OPC_OUTPUTCOUNT)        // outputcount
       data[p++] = OutputCount;
 
-    CallCode((sInt)ExecHandler,(sInt *)data,p);   // call
+#if sMACOS
+    ExecHandler(data,p,OpId);
+#else
+    CallCode((sInt)ExecHandler,(sInt *)data,p);
+#endif
   }
 
 // end animation
@@ -663,7 +688,18 @@ void KOp::ExecEvent(KEnvironment *kenv,KEvent *event,sBool)
   kenv->Var[7].InitColor(event->Color);
 
   // time of year computation
-#if sUSE_TIME_OF_YEAR
+#if sMACOS
+  const auto utcNow = std::time(nullptr);
+  std::tm year{};
+  gmtime_r(&utcNow,&year);
+  year.tm_mon = 0;
+  year.tm_mday = 1;
+  year.tm_hour = year.tm_min = year.tm_sec = 0;
+  const auto startYear = timegm(&year);
+  ++year.tm_year;
+  const auto endYear = timegm(&year);
+  kenv->Var[3].w = double(utcNow-startYear)/(endYear-startYear);
+#elif sUSE_TIME_OF_YEAR
   SYSTEMTIME systemTime;
   sU64 timeYear,startYear,endYear;
 
@@ -795,7 +831,7 @@ sBool AnimCodeWritesTo(sU8 *code,sInt offset)
 #if sPLAYER
 void KOp::CalcUsed()
 {
-  if(this && !--CacheCount && Cache && !CacheFreed)
+  if(!--CacheCount && Cache && !CacheFreed)
   {
     if(Cache->ClassId == KC_BITMAP || Cache->ClassId == KC_MESH)
     {
@@ -888,12 +924,13 @@ void KEnvironment::InitView()
 
   for(i=0;i<DynamicEvents.Count;i++)
   {
-    DynamicEvents[i]->FirstInstance->DeleteChain();
+    DynamicEvents[i]->Exit();
     delete DynamicEvents[i];
   }
   DynamicEvents.Count = 0;
   ClearInstanceMem = 1;
-  DefaultInstance->DeleteChain();
+  if(DefaultInstance)
+    DefaultInstance->DeleteChain();
   DefaultInstance = 0;
   NextInstance = 0;
   LinkInstance = 0;
@@ -986,7 +1023,7 @@ void KEnvironment::ExitFrame()
     ev = DynamicEvents[i];
     if(ev->End!=ev->Start && BeatTime >= ev->End)
     {
-      ev->FirstInstance->DeleteChain();
+      ev->Exit();
       DynamicEvents[i]= DynamicEvents[--DynamicEvents.Count];
       delete ev;
     }
@@ -1010,7 +1047,7 @@ void KEnvironment::AddStaticEvent(KEvent *event)
   {
     if(ClearInstanceMem)
     {
-      event->FirstInstance->DeleteChain();
+      event->Exit();
       event->FirstInstance = 0;
     }
     if(event->Op->FirstEvent==0)
@@ -1559,6 +1596,9 @@ void KEvent::Stop()
 /****************************************************************************/
 
 static KClass KClasses[256];
+#if sMACOS
+void SetLegacyKkriegerHandler(int id,KClass &op);
+#endif
 
 static sBool DistributeAnimR(KOp *start)
 {
@@ -1576,9 +1616,82 @@ static sBool DistributeAnimR(KOp *start)
 
 #if sPLAYER
 
-void KDoc::Init(const sU8 *&dataPtr)
+// Reads the packed little-endian document without assuming word alignment.
+// The macOS loader supplies the verified resource size. Older embedded
+// Windows documents are linked as a pointer without a length.
+class KDocReader
 {
-  const sU8 *data;
+  const sU8 *Cursor;
+  const sU8 *End;
+
+public:
+  KDocReader(const sU8 *data,const sU8 *end) : Cursor(data), End(end) {}
+
+  const sU8 *Take(sInt n)
+  {
+    if(n<0 || (End && End-Cursor<n))
+      sFatal("Truncated game document");
+    const sU8 *p = Cursor;
+    Cursor += n;
+    return p;
+  }
+
+  template<class T> T Read()
+  {
+    T value;
+    sCopyMem(&value,Take(sizeof(T)),sizeof(T));
+    return value;
+  }
+
+  sInt Short()
+  {
+    const sU8 *p = Take(1);
+    if(*p&128) Take(1);
+    return sReadShort(p);
+  }
+
+  sF32 F16()
+  {
+    const sU8 *p = Take(1);
+    if((*p&127)>1) Take(1);
+    return sReadF16(p);
+  }
+
+  sF32 F24()
+  {
+    const sU8 *p = Take(1);
+    if(*p>1 && *p!=255) Take(2);
+    return sReadF24(p);
+  }
+
+  sChar *String()
+  {
+    const sU8 *p = Cursor;
+    while(*Take(1)) {}
+    return (sChar *)p;
+  }
+
+  void Animation(KOp &op)
+  {
+    const sU8 *start = Cursor;
+    for(;;)
+    {
+      const sU8 *cmd = Take(1);
+      if(*cmd==KA_END) break;
+      if(*cmd>KA_EASE && *cmd<0x80)
+        sFatal("Unknown animation command");
+      Take(CalcCmdSize((sU8 *)cmd)-1);
+    }
+    op.SetAnimCode((sU8 *)start,Cursor-start);
+  }
+};
+
+#if sMACOS
+void KDoc::Init(const sU8 *&dataPtr,sInt size)
+#else
+void KDoc::Init(const sU8 *&dataPtr)
+#endif
+{
   sChar *pack;
   sInt i,j,k,in,nOps,nSplines,typeByte,delta,nClasses,max;
   sInt eventCount;
@@ -1590,24 +1703,46 @@ void KDoc::Init(const sU8 *&dataPtr)
   sInt rootindex[MAX_OP_ROOT];
   sInt flags;
 
-  data = dataPtr;
-
-  flags = *(sU32 *)data; data+=4;
+#if sMACOS
+  // The macOS bundle only accepts the two verified one-byte class formats.
+  KDocReader reader(dataPtr,dataPtr+size);
+  flags = 2;
+#if KKRIEGER_2004
+  if(size!=121771 || std::memcmp(reader.Take(4),"KK04",4)!=0)
+    sFatal("Expected an April 2004 document");
+#endif
+#else
+  KDocReader reader(dataPtr,0);
+  flags = reader.Read<sU32>();
+#endif
   BuzzTiming = (flags&4);
-  if(flags&1) data+=32;
-  SongSize = *(sU32 *)data; data+=4;
-  SongData = (sU8 *)data; data+=sAlign(SongSize,4);
+  if(flags&1) reader.Take(32);
+  SongSize = reader.Read<sU32>();
+  SongData = (sU8 *)reader.Take(sAlign(SongSize,4));
   if(flags&2)
   {
-    SampleSize = *(sU32 *)data; data+=4;
-    SampleData = (sU8 *)data; data+=sAlign(SampleSize,4);
+    SampleSize = reader.Read<sU32>();
+    SampleData = (sU8 *)reader.Take(sAlign(SampleSize,4));
   }
-  SongBPM = *(sU32 *)data; data+=4;
-  SongLength = *(sU32 *)data; data+=4;
-  nOps = sReadShort(data);
-  nSplines = sReadShort(data);
+#if KKRIEGER_2004
+  // The release frame loop converts milliseconds to beats with 0x760000 / 60000.
+  SongBPM = 118<<16;
+  SongLength = 0;
+#else
+  SongBPM = reader.Read<sU32>();
+  SongLength = reader.Read<sU32>();
+#endif
+  nOps = reader.Short();
+  nSplines = reader.Short();
+#if KKRIEGER_2004
+  rootindex[0] = nOps-1;
+  for(i=1;i<MAX_OP_ROOT;i++)
+    rootindex[i] = nOps;
+  sVERIFY(nOps==4816 && nSplines==38);
+#else
   for(i=0;i<MAX_OP_ROOT;i++)
-    rootindex[i] = sReadShort(data);  
+    rootindex[i] = reader.Short();
+#endif
 
   Ops.Init(nOps); Ops.Count = nOps;
   Splines.Init(nSplines); Splines.Count = nSplines;
@@ -1615,13 +1750,17 @@ void KDoc::Init(const sU8 *&dataPtr)
   cls = KClasses;
   nClasses = 0;
 
-  while((conv = *((sU32 *) data)))
+  while((conv = reader.Read<sU32>()))
   {
-    data += 4;
+    sVERIFY(nClasses<256);
     cls->Convention = conv;
-    i = *((sU16 *)data); data+=2;
-    cls->Packing = (sChar *) data;
-    while(*data++);
+#if sMACOS
+    sVERIFY(nClasses<128);
+    i = reader.Read<sU8>();
+#else
+    i = reader.Read<sU16>();
+#endif
+    cls->Packing = reader.String();
 
     KHandler *handler = KHandlers;
     while(handler->Id && handler->Id != i)
@@ -1638,16 +1777,18 @@ void KDoc::Init(const sU8 *&dataPtr)
  
     cls->InitHandler = handler->InitHandler;
     cls->ExecHandler = handler->ExecHandler;
+#if sMACOS
+    SetLegacyKkriegerHandler(i,*cls);
+#endif
     cls++;
     nClasses++;
   }
 
-  data += 4;
-
   // read op types+connections, build the tree
   for(i=0;i<nOps;i++)
   {
-    typeByte = *data++;
+    typeByte = reader.Read<sU8>();
+    sVERIFY((typeByte & 0x7f)<nClasses);
     cls = KClasses + (typeByte & 0x7f);
 
     op = &Ops[i];
@@ -1657,18 +1798,19 @@ void KDoc::Init(const sU8 *&dataPtr)
     op->Convention = cls->Convention;
     op->InitHandler = cls->InitHandler;
     op->ExecHandler = cls->ExecHandler;
-    op->WheelSpeed = (sInt) cls->Packing; // abuse, yes.
+
     op->OpId = i;
     op->AnimFlag = sTRUE; // first, assume that ops are all animated
 
     if(typeByte & 0x80)
       max = 1;
     else
-      max = (cls->Convention & OPC_FLEXINPUT) ? *data++ : OPC_GETINPUT(cls->Convention);
+      max = (cls->Convention & OPC_FLEXINPUT) ? reader.Read<sU8>() : OPC_GETINPUT(cls->Convention);
 
     for(in=0;in<max;in++)
     {
-      delta = (typeByte & 0x80) ? 0 : sReadShort(data);
+      delta = (typeByte & 0x80) ? 0 : reader.Short();
+      sVERIFY(delta<i);
       dest = &Ops[i - 1 - delta];
 
       op->AddInput(dest);
@@ -1681,7 +1823,8 @@ void KDoc::Init(const sU8 *&dataPtr)
     op = &Ops[i];
     for(in=0;in<OPC_GETLINK(op->Convention);in++)
     {
-      delta = sReadShort(data);
+      delta = reader.Short();
+      sVERIFY(delta<=nOps);
       dest = delta ? &Ops[delta - 1] : 0;
       op->SetLink(in,dest);
       if(dest)
@@ -1698,44 +1841,58 @@ void KDoc::Init(const sU8 *&dataPtr)
       if(op->Command == i)
       {
         // read data
-        pack = (sChar *) op->WheelSpeed;
+        pack = KClasses[i].Packing;
 
         for(j=0;pack[j];j++)
         {
+          sVERIFY(j<op->GetDataWords());
           typeByte = pack[j];
           if(typeByte>='A' && typeByte<='Z')
             typeByte += 0x20;
 
           switch(typeByte)
           {
-          case 'g': *op->GetEditPtrF(j) = sReadF16(data);                          break;
-          case 'f': *op->GetEditPtrF(j) = sReadF24(data);                          break;
-          case 'e': *op->GetEditPtrF(j) = sReadX16(data);                          break;
-          case 'i': *op->GetEditPtrS(j) = *((sS32 *) data); data += 4;             break;
-          case 's': *op->GetEditPtrS(j) = *((sS16 *) data); data += 2;             break;
-          case 'b': *op->GetEditPtrU(j) = *data++;                                 break;
-          case 'c': *op->GetEditPtrU(j) = *((sU32 *) data); data += 4;             break;
-          case 'm': *op->GetEditPtrU(j) = *((sU32 *) data) & 0xffffff; data += 3;  break;
+          case 'g': *op->GetEditPtrF(j) = reader.F16();                     break;
+          case 'f': *op->GetEditPtrF(j) = reader.F24();                     break;
+          case 'e': *op->GetEditPtrF(j) = reader.Read<sS16>()/4096.0f;      break;
+          case 'i': *op->GetEditPtrS(j) = reader.Read<sS32>();              break;
+          case 's': *op->GetEditPtrS(j) = reader.Read<sS16>();              break;
+          case 'b': *op->GetEditPtrU(j) = reader.Read<sU8>();               break;
+          case 'c': *op->GetEditPtrU(j) = reader.Read<sU32>();              break;
+          case 'm':
+            *op->GetEditPtrU(j) = 0;
+            sCopyMem(op->GetEditPtrU(j),reader.Take(3),3);
+            break;
           }
         }
 
         for(j=0;j<OPC_GETSTRING(op->Convention);j++)
         {
-          op->SetString(j,(sChar *)data);
-          while(*data)
-            data++;
-          data++;
+          op->SetString(j,reader.String());
         }
 
+#if KKRIEGER_2004
+        if(op->InitHandler==Bitmap_Text)
+        {
+          // The old text records have 16 reserved bytes after the font.
+          const sU8 *reserved = reader.Take(16);
+          for(j=0;j<16;j++)
+            sVERIFY(reserved[j]==0);
+          *op->GetEditPtrS(6) -= 2;  // Bitmap_Text now adds a two-pixel margin.
+          *op->GetEditPtrF(7) = 0;
+          *op->GetEditPtrF(8) = 1;
+        }
+#endif
         for(j=0;j<OPC_GETSPLINE(op->Convention);j++)
         {
-          k = *((sU16 *) data); data += 2;
+          k = reader.Read<sU16>();
+          sVERIFY(k<=nSplines);
           op->SetSpline(j,k ? &Splines[k-1] : 0);
         }
 
         if(op->Convention&OPC_BLOB)
         {
-          k = *((sInt *) data); data += 4;
+          k = reader.Read<sInt>();
           op->SetBlob(0,k);
         }
       }
@@ -1745,14 +1902,12 @@ void KDoc::Init(const sU8 *&dataPtr)
   // read anim codes
   for(i=0;i<nOps;i++)
   {
-    j = CalcCodeSize((sU8*)data);
-    Ops[i].SetAnimCode((sU8*)data,j);
-    data += j;
+    reader.Animation(Ops[i]);
   }
 
   // read events
   Events.Init();
-  eventCount = sReadShort(data);
+  eventCount = reader.Short();
   Events.AtLeast(eventCount);
   while(eventCount--)
   {
@@ -1760,54 +1915,60 @@ void KDoc::Init(const sU8 *&dataPtr)
     event->Init();
     
     // read op
-    event->Op = &Ops[sReadShort(data)];
+    i = reader.Short();
+    sVERIFY(i<nOps);
+    event->Op = &Ops[i];
 
     // read data
-    event->Start = *((sInt *) data); data += 4;
-    event->End = *((sInt *) data); data += 4;
-    event->Velocity = sReadF24(data);
-    event->Modulation = sReadF24(data);
-    event->Select = *data++;
+    event->Start = reader.Read<sInt>();
+    event->End = reader.Read<sInt>();
+    event->Velocity = reader.F24();
+    event->Modulation = reader.F24();
+    event->Select = reader.Read<sU8>();
 
-    event->Scale.x = sReadF24(data);
-    event->Scale.y = sReadF24(data);
-    event->Scale.z = sReadF24(data);
-    event->Rotate.x = sReadF24(data);
-    event->Rotate.y = sReadF24(data);
-    event->Rotate.z = sReadF24(data);
-    event->Translate.x = sReadF24(data);
-    event->Translate.y = sReadF24(data);
-    event->Translate.z = sReadF24(data);
-    event->Color = *((sU32 *) data); data += 4;
-    i = sReadShort(data);
+    event->Scale.x = reader.F24();
+    event->Scale.y = reader.F24();
+    event->Scale.z = reader.F24();
+    event->Rotate.x = reader.F24();
+    event->Rotate.y = reader.F24();
+    event->Rotate.z = reader.F24();
+    event->Translate.x = reader.F24();
+    event->Translate.y = reader.F24();
+    event->Translate.z = reader.F24();
+    event->Color = reader.Read<sU32>();
+    i = reader.Short();
+    sVERIFY(i<=nSplines);
     if(i)
       event->Spline = &Splines[i-1];
     else
       event->Spline = 0;
 //    event->ReturnMatrix.Init();
-    event->StartInterval = sReadF16(data);
-    event->EndInterval = sReadF16(data);
+#if !KKRIEGER_2004
+    event->StartInterval = reader.F16();
+    event->EndInterval = reader.F16();
+#endif
   }
 
   // read splines
   for(i=0;i<nSplines;i++)
   {
     spline = &Splines[i];
-    j = *data++;
+    j = reader.Read<sU8>();
     spline->Count = j & 7;
+    sVERIFY(spline->Count<=4);
     spline->Interpolation = j >> 3;
 
     for(j=0;j<spline->Count;j++)
     {
-      spline->Channel[j].KeyCount = k = sReadShort(data);
+      spline->Channel[j].KeyCount = k = reader.Short();
       if(k)
         spline->Channel[j].Keys = new KSplineKey[k];
       else
         spline->Channel[j].Keys = 0;
       for(k=0;k<spline->Channel[j].KeyCount;k++)
       {
-        spline->Channel[j].Keys[k].Time = *data++ / 255.0f;
-        spline->Channel[j].Keys[k].Value = sReadF16(data);
+        spline->Channel[j].Keys[k].Time = reader.Read<sU8>() / 255.0f;
+        spline->Channel[j].Keys[k].Value = reader.F16();
       }
     }
   }
@@ -1818,8 +1979,7 @@ void KDoc::Init(const sU8 *&dataPtr)
     j = Ops[i].GetBlobSize();
     if(j)
     {
-      Ops[i].SetBlobData(data);
-      data += j;
+      Ops[i].SetBlobData(reader.Take(j));
     }
   }
 
@@ -1835,7 +1995,12 @@ void KDoc::Init(const sU8 *&dataPtr)
   }
   CurrentRoot = 0;
 
-  dataPtr = data;
+#if sMACOS
+  if(reader.Take(0)!=dataPtr+size)
+    sFatal("Unexpected bytes after the game document");
+  sDPrintF("Loaded %d operators, %d classes, %d events, %d splines\n",nOps,nClasses,Events.Count,nSplines);
+#endif
+  dataPtr = reader.Take(0);
 }
 
 #endif
@@ -1994,15 +2159,17 @@ void KOp::Init(sU32 convention)
   OutputMax = 4;
 #endif
 
-  size = DataMax*2+InputMax+LinkMax+OutputMax+StringMax*2+SplineMax+AnimMax;
+  constexpr sInt pointerWords = sizeof(void *)/sizeof(sU32);
+  size = (InputMax+LinkMax+OutputMax+StringMax+SplineMax)*pointerWords
+       + DataMax*2+StringMax+AnimMax;
   mem = Memory = new sU32[size];
   sSetMem(mem,0,size*4);
 
-  Input = (KOp**) mem; mem+=InputMax;
-  Link = (KOp**) mem; mem+=LinkMax;
-  Output = (KOp**) mem; mem+=OutputMax;
-  String = (sChar**)mem; mem+=StringMax;
-  Spline = (KSpline**)mem; mem+=SplineMax;
+  Input = (KOp**) mem; mem+=InputMax*pointerWords;
+  Link = (KOp**) mem; mem+=LinkMax*pointerWords;
+  Output = (KOp**) mem; mem+=OutputMax*pointerWords;
+  String = (sChar**)mem; mem+=StringMax*pointerWords;
+  Spline = (KSpline**)mem; mem+=SplineMax*pointerWords;
   DataEdit = mem; mem+=DataMax;
   DataAnim = mem; mem+=DataMax;
   for(i=0;i<StringMax;i++)
@@ -2855,12 +3022,30 @@ void __stdcall Exec_Misc_PlaySample(KOp *op,KEnvironment *kenv,sInt sw,sInt val,
     if(GenOverlayManager->SoundEnable)
 #endif
     {
-      buf = sSystem->SamplePlay(sample,sFPow(10.0f,-volume/20.0f),0);
+      sF32 gain = sFPow(10.0f,-volume/20.0f);
+      sF32 pan = 0;
+#if KKRIEGER_2004
+      // The original stereo player uses the source in camera space at
+      // trigger time. At halfrange the gain passed to SamplePlay is 0.5.
+      if(halfrange>0)
+      {
+        sMatrix view = kenv->GameCam.CameraSpace;
+        view.InvCheap4();
+        v.Rotate34(view,kenv->ExecStack.Top().l);
+        pan = v.x/sMax(0.001f,(sF32)sFAbs(v.z+0.2f));
+        const sF32 distance = v.Abs3();
+        if(distance>halfrange*0.5f)
+          gain *= halfrange*0.5f/distance;
+      }
+#endif
+      buf = sSystem->SamplePlay(sample,gain,pan);
       if(retrigger>0)
         mem->Retrigger = sFtol(retrigger*1000);
 
+#if !KKRIEGER_2004
       if(halfrange)
         mem->Buffer3D = buf;
+#endif
     }
   }
   

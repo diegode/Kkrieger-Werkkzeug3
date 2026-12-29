@@ -284,7 +284,11 @@ private:
   EngLight *LightJobs;
   sInt LightJobCount;
 
+#if sMACOS
+  sGrowableMemStack Mem;
+#else
   sMemStack Mem;
+#endif
   sGrowableMemStack BigMem;
 
   sArray<sMatrix> Matrices;

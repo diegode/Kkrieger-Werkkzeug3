@@ -243,7 +243,12 @@ void KKriegerGame::Init()
   sSetMem(Switches,0,KKRIEGER_SWITCHES);
   Switches[KGS_ONE] = 1;
   Switches[KGS_GLARE] = 2;
+#if KKRIEGER_2004
+  RestartCount = 0;
+  Switches[KGS_RESOLUTION] = 2;
+#else
   Switches[KGS_RESOLUTION] = 1;
+#endif
   Switches[KGS_TEXTURES] = 1;
   Switches[KGS_SHADOWS] = 1;
   Switches[KGS_MOUSESPEED] = 5;
@@ -390,9 +395,9 @@ void KKriegerGame::Panic()
 
 void KKriegerGame::SetPainter(KOp *op,KEnvironment *kenv)
 {
-  while(op && op->Cache)
+  while(op)
   {
-    if(op->Cache->ClassId == KC_IPP || op->Cache->ClassId == KC_DEMO)
+    if(op->CheckOutput(KC_IPP) || op->CheckOutput(KC_DEMO))
       op = op->GetInput(0);
     else if(op->CheckOutput(KC_SCENE))
     {
@@ -766,6 +771,9 @@ void KKriegerGame::CellConnect()
   {
 //    debug_count_splits = 0;
     CreateCollisionFaces(*CellAdd[i]);
+#if sMACOS
+    sSystem->Progress(i+1,CellAdd.Count);
+#endif
 //    sDPrintF("(%2d)%5d ",CellAdd[i]->Adds.Count,debug_count_splits);
 //    if(!(i%15)) sDPrintF("\n");
   }
@@ -918,8 +926,15 @@ void KKriegerGame::AddEvents(KEnvironment *kenv)
   for(i=0;i<Shots.Count;)
   {
     shot = &Shots[i];
-    if(shot->Event->Select)
+    sBool finished = shot->Event->Select!=0;
+#if KKRIEGER_2004
+    // A timed projectile (in particular a bouncing bomb) stops participating
+    // in physics when the corresponding event leaves the scene.
+    finished |= shot->Event->End>shot->Event->Start && kenv->BeatTime>=shot->Event->End;
+#endif
+    if(finished)
     {
+      Shots[i].Exit();
       Shots[i] = Shots[--Shots.Count];
     }
     else
@@ -1007,6 +1022,17 @@ void KKriegerGame::Restart()
   sInt i;
 
   ResetByOp = 1;
+#if KKRIEGER_2004
+  ++RestartCount;
+  for(i=0;i<Shots.Count;i++)
+    Shots[i].Exit();
+  Shots.Count = 0;
+  WeaponEvent.Exit();
+  WeaponEvent.Init();
+  WeaponTimer = 0;
+  Panic();
+  Player.Init();
+#endif
 
   SetPlayer(PlayerStartPos,0,0);
 //  RespawnAt(1);
@@ -1087,6 +1113,31 @@ ShotInfo ShotInfoTable[8] =  // shot0..7 player, shot 8..11 monster
 
 void KKriegerGame::FireShot(KEnvironment *kenv,sInt weapon,KKriegerMonster *monster,const sVector *monsterfiredir)
 {
+#if KKRIEGER_2004
+  // The event graph supplies the muzzle transform, velocity and collision shape.
+  // Leave the shot pending until its Scene_Physic operator runs this frame.
+  KKriegerShot *shot = Shots.Add();
+  sSetMem(shot,0,sizeof(*shot));
+  shot->Mode = -1;
+  shot->Weapon = weapon;
+  shot->Who = monster ? KCRF_ISMONSTER : KCRF_ISPLAYER;
+  shot->Cell = monster ? monster->Collider.Cell : PlayerCell;
+  shot->Event = new KEvent;
+  shot->Event->Init();
+  shot->Event->Op = monster ? monster->ShotEvent : WeaponShot[weapon];
+  shot->Event->Monster = monster;
+  if(monster)
+  {
+    shot->Matrix.InitDir(*monsterfiredir);
+    shot->Matrix.l = monster->Collider.Pos;
+  }
+  else
+  {
+    shot->Matrix.InitEuler(PlayerLook,PlayerDir,0);
+    shot->Matrix.l = PlayerPos;
+    shot->Matrix.l.y = LastCamY+CamOffset;
+  }
+#else
   KKriegerShot *shot;
   ShotInfo *info;
 //  sInt i;
@@ -1159,6 +1210,7 @@ void KKriegerGame::FireShot(KEnvironment *kenv,sInt weapon,KKriegerMonster *mons
 
   shot->Event->Op = WeaponShot[weapon];
   shot->Event->Monster = monster;
+#endif
 }
 
 extern "C" int __cdecl wsprintfA(sChar *buffer,const sChar *format,...);
@@ -1290,12 +1342,17 @@ void KKriegerGame::OnTick(KEnvironment *kenv,sInt slices)
 
   if(Player.FireKey)
   {
-    if(!Player.Ammo[Player.CurrentWeapon/2] && Player.CurrentWeapon!=0)
+#if KKRIEGER_2004
+    const sBool unlimited = sFALSE;
+#else
+    const sBool unlimited = Player.CurrentWeapon==0;
+#endif
+    if(!Player.Ammo[Player.CurrentWeapon/2] && !unlimited)
       PlayerSound(15,0.8f);
 
-    if((Player.Ammo[Player.CurrentWeapon/2]>0 || Player.CurrentWeapon==0) && Player.CurrentWeapon==Player.NextWeapon && Player.CoolTimer<=0 && WeaponTimer>=0.25f)
+    if((Player.Ammo[Player.CurrentWeapon/2]>0 || unlimited) && Player.CurrentWeapon==Player.NextWeapon && Player.CoolTimer<=0 && WeaponTimer>=0.25f)
     {
-      if(Player.CurrentWeapon!=0)
+      if(!unlimited)
         Player.Ammo[Player.CurrentWeapon/2]--;
       Player.CoolTimer = WeaponCool[Player.CurrentWeapon];
       if(!(WeaponFlags[Player.CurrentWeapon]&KWF_CONTINUOUS))
@@ -1404,7 +1461,7 @@ void KKriegerGame::OnTick(KEnvironment *kenv,sInt slices)
     CamPos.y += CamOffset;
 
     // 3d sound listener
-    speed.Scale3(1000.0f / time);
+    speed.Scale3(1000.0f / sMax(time,1));
     sSystem->Sample3DListener(CamPos,speed,PlayerMat.j,PlayerMat.k);
 
     // AI
@@ -2206,6 +2263,10 @@ sBool KKriegerGame::ShotAI(KKriegerShot *shot)
   sF32 d;
   sVector dir;
 
+#if KKRIEGER_2004
+  if(shot->Mode<0)
+    return sTRUE;
+#endif
   ci.Init(1<<(KPK_WEAPON0+shot->Weapon),shot->Who);
   
   speed.Sub3(shot->Matrix.l,shot->OldPos);
@@ -2238,6 +2299,10 @@ sBool KKriegerGame::ShotAI(KKriegerShot *shot)
       shot->OldPos.Sub3(shot->Matrix.l,speed);
       d = speed.Dot3(ci.Plane);
       shot->OldPos.AddScale3(ci.Plane,d*2.0f);
+#if KKRIEGER_2004
+      // Retain DoubleKill for the next tick to handle a second contact in a corner.
+      return sTRUE;
+#endif
     }
     else
     {
@@ -2267,7 +2332,11 @@ sBool KKriegerGame::ShotAI(KKriegerShot *shot)
   }
   if(ci.DCell && ci.DCell==&Player.HitCell && shot->Who==KCRF_ISMONSTER)
   {
+#if KKRIEGER_2004
+    Player.Hit(shot->Event->Monster->RangedHits);
+#else
     Player.Hit(WeaponHits[shot->Weapon]);
+#endif
     return sFALSE;
   }
   return sTRUE;
@@ -2469,7 +2538,9 @@ void KKriegerGame::MonsterAI(KKriegerMonster *mon,KEnvironment *kenv,sBool machi
       mon->Matrix.k.Init(-delta.x,0,-delta.z,0);
       mon->Matrix.l = mon->Collider.Pos;
 
+#if !KKRIEGER_2004
       KKMonsterWalk(kenv,&mon->WalkMem,&KKMonsterWalkInfoTable[mon->WalkStyle],mon->Spline,mon->Matrix,mon->Collider.Cell);
+#endif
 
 //      mon->Matrix.l = mon->Collider.Pos;
 //      mon->Collider.Pos = mon->Matrix.l;
@@ -3279,6 +3350,19 @@ sBool KKriegerGame::SplitCollisionFace(const GenSimpleFace &face, const sVector 
   if(nPlanes == 0)
     return sTRUE;
 
+  // A polygon wholly outside a cell cannot lose any area to that cell.
+  if(plane==0)
+  {
+    for(i=0;i<nPlanes;i++)
+    {
+      for(j=0;j<face.VertexCount;j++)
+        if(planes[i].Dot3(face.Vertices[j])+planes[i].w>=-EPSILON)
+          break;
+      if(j==face.VertexCount)
+        return sTRUE;
+    }
+  }
+
   {
     sVector a, b;
     a.Sub3(face.Vertices[2], face.Vertices[1]);
@@ -3288,7 +3372,10 @@ sBool KKriegerGame::SplitCollisionFace(const GenSimpleFace &face, const sVector 
 
   sides[0].Vertices = &SplitHeapVector[0][SplitHeapIndex[0]];
   sides[1].Vertices = &SplitHeapVector[1][SplitHeapIndex[1]];
-  face.Clip(planes[plane], sides);
+  const ClipCode clip = face.Clip(planes[plane], sides);
+  // Clipping on a coplanar plane gives two copies of the same polygon.
+  if(clip==CC_ALL_ON_PLANE && plane<nPlanes-1)
+    return SplitCollisionFace(face,planes,plane+1,nPlanes,add);
   SplitHeapIndex[0] += sides[0].VertexCount;
   SplitHeapIndex[1] += sides[1].VertexCount;
   sVERIFY(SplitHeapIndex[0]<SPLITHEAPMAX)
@@ -3306,7 +3393,7 @@ sBool KKriegerGame::SplitCollisionFace(const GenSimpleFace &face, const sVector 
       for(j = 0; j < sides[i].VertexCount; j++)
         center.Add3(sides[i].Vertices[j]);
       center.Scale3(1.0f / sides[i].VertexCount);
-      for(j = 0; j <= nPlanes; j++)
+      for(j = 0; j < nPlanes; j++)
       {
         float d = planes[j].Dot3(center) + planes[j].w;
         if(d < 0 || (d < EPSILON*4 && planes[j].Dot3(normal) > 0))
@@ -3374,6 +3461,14 @@ void __stdcall Exec_KKrieger_Para(KOp *op,KEnvironment *kenv)
   du = op->GetAnimPtrU(0);
   df = op->GetAnimPtrF(0);
 
+#if KKRIEGER_2004
+  // The menu has a separate parameter block with dummy inventory and spawn.
+  if(op->GetInput(0))
+  {
+    op->ExecInputs(kenv);
+    return;
+  }
+#endif
   kenv->Game->Player.LifeMax    = du[1];
   kenv->Game->Player.ArmorMax  = du[3];
   kenv->Game->Player.AlphaMax   = du[5];
@@ -3452,6 +3547,10 @@ class KObject * __stdcall Init_KKrieger_Para(KOp *op,KEnvironment *kenv)
 {
   sF32 *df;
 
+#if KKRIEGER_2004
+  if(op->GetInput(0))
+    return op->GetInput(0)->Cache;
+#endif
   df = op->GetAnimPtrF(0);
   kenv->Game->PlayerStartPos.Init(df[29],df[30],df[31]);
 
@@ -3474,6 +3573,9 @@ class KObject * __stdcall Init_KKrieger_Events(KOp *op)
 struct MonsterMem : public KInstanceMem
 {
   KKriegerMonster Monster;
+#if KKRIEGER_2004
+  sU32 RestartCount;
+#endif
 };
 
 void __stdcall Exec_KKrieger_Monster(KOp *op,KEnvironment *kenv)
@@ -3491,6 +3593,18 @@ void __stdcall Exec_KKrieger_Monster(KOp *op,KEnvironment *kenv)
 
   mem = kenv->GetInst<MonsterMem>(op);
   mon = &mem->Monster;
+#if KKRIEGER_2004
+  // Dead and culled instances are absent from the per-frame Monsters list.
+  if(!mem->Reset && mem->RestartCount!=kenv->Game->RestartCount)
+    mon->State = KMS_RESPAWN;
+  mem->RestartCount = kenv->Game->RestartCount;
+  if(!mem->Reset && mon->State==KMS_RESPAWN)
+  {
+    mon->Event.Exit();
+    mon->DeathEvent.Exit();
+    sSetMem(mon,0,sizeof(*mon));
+  }
+#endif
   if(mem->Reset)
   {
     sSetMem(mon,0,sizeof(KKriegerMonster));
@@ -3511,15 +3625,22 @@ void __stdcall Exec_KKrieger_Monster(KOp *op,KEnvironment *kenv)
     ip = op->GetAnimPtrS(0);
 
     mon->Event.Init();
-    sCopyMem(&mon->Speed          ,fp+ 6,16*4);
+    sCopyMem(&mon->Speed,fp+6,14*sizeof(sU32));
 
     mon->Speed = mon->Speed/1000;
+#if KKRIEGER_2004
+    mon->ShotEvent = op->GetLink(0);
+    // Both ranged events use collision kind KPK_WEAPON0.
+    mon->WeaponKind = mon->ShotEvent ? 0 : -1;
+    mon->SpawnSwitch = KGS_ONE;
+#else
+    mon->SpawnSwitch = ip[28];
     mon->WalkStyle = ip[26];
     mon->WeaponKind = ip[27];
     mon->Spline = op->GetSpline(0);
+#endif
     mon->Life = mon->LifeMax;
     mon->State = KMS_IDLE;
-    mon->SpawnSwitch = ip[28];
     mon->Event.Op = 0;
     mon->Event.Monster = mon;
     mon->DeathEvent.Init();
@@ -3550,7 +3671,11 @@ void __stdcall Exec_KKrieger_Monster(KOp *op,KEnvironment *kenv)
     mon->WalkMem.Reset = 1;
 
     mon->Matrix.l = mon->Collider.Pos;
+#if KKRIEGER_2004
+    mon->Event.Matrix = mon->Matrix;
+#else
     KKMonsterWalk(kenv,&mon->WalkMem,&KKMonsterWalkInfoTable[mon->WalkStyle],mon->Spline,mon->Matrix,mon->Collider.Cell);
+#endif
 
     if(kenv->NextMonsterOverride)
     {

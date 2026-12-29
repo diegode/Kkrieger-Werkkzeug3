@@ -12,7 +12,9 @@
 #include "_util.hpp"
 #include "_startdx.hpp"
 #include "fried/fried.hpp"
+#if !sMACOS
 #include <xmmintrin.h>
+#endif
 
 extern sF32 GlobalFps;
 extern sBool IntroHighTexRes;
@@ -418,8 +420,10 @@ void __stdcall Exec_Effect_Print(KOp *op,KEnvironment *kenv,sInt flags,sF32 size
             break;
           case 'W':
             val = kenv->Game->Player.Ammo[(kenv->Game->Player.CurrentWeapon/2)&3];
+#if !KKRIEGER_2004
             if(kenv->Game->Player.CurrentWeapon==0)
               inf = 1;
+#endif
             break;
 #if sPLAYER
           case 'f':

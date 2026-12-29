@@ -5,6 +5,9 @@
 #include "_start.hpp"
 #endif
 #include <stdarg.h>
+#if sMACOS
+#include <cstdio>
+#endif
 #if sLINK_INTMATH
 #include "_intmath.hpp"
 #endif
@@ -43,7 +46,7 @@ sU32 sGetRnd()
 {
   sU32 i;
 
-#if sMOBILE
+#if sMOBILE || sMACOS
   sU32 eax,ebx;
   eax = sRandomSeed;
   eax = eax*0x343fd+0x269ec3;
@@ -355,7 +358,9 @@ sF32 sRangeF32(sF32 a,sF32 b,sF32 c)
 
 sF64 sFACos(sF64 f)
 {
-#ifdef __GNUC__
+#if sMACOS
+  f = std::acos(sRange(f,1.0,-1.0));
+#elif defined(__GNUC__)
   asm (
     "fldl    %0\n\t"
     "fld1\n\t"
@@ -422,7 +427,9 @@ end:
 
 sF64 sFMod(sF64 a,sF64 b)
 {
-#ifdef __GNUC__
+#if sMACOS
+  a = std::fmod(a,b);
+#elif defined(__GNUC__)
   asm (
     "fldl  %1\n\t"
     "fldl  %0\n\t"
@@ -450,6 +457,9 @@ sF64 sFMod(sF64 a,sF64 b)
 
 sF64 sFPow(sF64 a,sF64 b)
 {
+#if sMACOS
+  return std::pow(a,b);
+#else
   // faster pow based on code by agner fog
 #ifdef __GNUC__
   sF64 r;
@@ -556,6 +566,7 @@ zero:
 end:
   }
 #endif
+#endif
 }
 
 /*sF64 sFPow(sF64 a,sF64 b)
@@ -589,7 +600,9 @@ zero:
 
 sF64 sFExp(sF64 f)
 {
-#ifdef __GNUC__
+#if sMACOS
+  f = std::exp(f);
+#elif defined(__GNUC__)
 	asm (
 		"fldl   %0\n\t"
 		"fldl2e\n\t"
@@ -1603,7 +1616,14 @@ sBool sFormatString(sChar *d,sInt left,const sChar *s,const sChar **fp)
 
 void __cdecl sSPrintF(sChar *buffer,sInt size,const sChar *format,...)
 {
+#if sMACOS
+  va_list args;
+  va_start(args,format);
+  std::vsnprintf(buffer,size,format,args);
+  va_end(args);
+#else
   sFormatString(buffer,size,format,&format);
+#endif
 }
 
 /****************************************************************************/
@@ -2081,7 +2101,37 @@ sBool sReadEnd(sU32 *&data)
 /***                                                                      ***/
 /****************************************************************************/
 
-#if sMOBILE
+#if sMACOS
+
+void sVerifyFalse(const sChar *file,sInt line)
+{
+  sFatal("%s(%d): assertion",file,line);
+}
+
+void __cdecl sFatal(const sChar *format,...)
+{
+  char buffer[1024];
+  va_list args;
+  va_start(args,format);
+  std::vsnprintf(buffer,sizeof(buffer),format,args);
+  va_end(args);
+  sSystem->Abort(buffer);
+}
+
+void sDPrint(sChar *text)
+{
+  std::fputs(text,stderr);
+}
+
+void __cdecl sDPrintF(const sChar *format,...)
+{
+  va_list args;
+  va_start(args,format);
+  std::vfprintf(stderr,format,args);
+  va_end(args);
+}
+
+#elif sMOBILE
 
 void sTerminate(sChar *buffer);
 void sOutputDebugString(sChar *buffer);
@@ -3457,7 +3507,14 @@ void sFrustum::Normalize()
 
 void sSPrintF(const sStringDesc &desc,const sChar *format,...)
 {
+#if sMACOS
+  va_list args;
+  va_start(args,format);
+  std::vsnprintf(desc.Buffer,desc.Size,format,args);
+  va_end(args);
+#else
   sFormatString(desc.Buffer,desc.Size,format,&format);
+#endif
 }
 
 /****************************************************************************/
@@ -3927,7 +3984,22 @@ void sText::Print(const sChar *s)
 
 void sText::PrintF(const sChar *format,...)
 {
+#if sMACOS
+  va_list args;
+  va_start(args,format);
+  const int count = std::vsnprintf(nullptr,0,format,args);
+  va_end(args);
+  if(count<0)
+    return;
+  if(Alloc<Used+count+1)
+    Grow(Used+count+1);
+  va_start(args,format);
+  std::vsnprintf(Text+Used,Alloc-Used,format,args);
+  va_end(args);
+  Used += count;
+#else
   PrintArg(format,&format);
+#endif
 }
 
 void sText::PrintArg(const sChar *format,const sChar **fp)

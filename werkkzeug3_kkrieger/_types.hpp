@@ -314,6 +314,7 @@ __forceinline sF32 sFade(sF32 a,sF32 b,sF32 fade)												{return a+(b-a)*fad
 
 // integer
 
+#if !sMACOS
 typedef unsigned int size_t;
 
 extern "C"
@@ -327,6 +328,7 @@ extern "C"
 
 #pragma intrinsic (abs)                                       // int intrinsic
 #pragma intrinsic (memset,memcpy,memcmp,strlen)               // memory intrinsic
+#endif
 
 __forceinline sInt sAbs(sInt i)                                 { return abs(i); }
 __forceinline void sSetMem(sPtr dd,sInt s,sInt c)               { memset(dd,s,c); }
@@ -344,6 +346,7 @@ __forceinline sInt sGetStringLen(const sChar *s)                { for(sInt i=0;s
 
 #if !sMOBILE
 
+#if !sMACOS
 extern "C"
 {
 
@@ -369,6 +372,7 @@ extern "C"
 
 #pragma intrinsic (atan,atan2,cos,exp,log,log10,sin,sqrt,tan,fabs) // true intrinsic
 #pragma intrinsic (acos,asin,cosh,fmod,pow,sinh,tanh)         // fake intrinsic
+#endif
 
 __forceinline sF64 sFATan(sF64 f)         { return atan(f); }
 __forceinline sF64 sFATan2(sF64 a,sF64 b) { return atan2(a,b); }
@@ -416,7 +420,24 @@ sInt sQuadraticRoots(const sF32 *coeffs,sF32 *roots);
 
 #if !sMOBILE
 
-#ifdef __GNUC__
+#if sMACOS
+inline void sFloatFix() {}
+inline void sFloatDouble() {}
+inline void sFloatDen1() {}
+inline void sFloatDen0() {}
+inline sInt sFtol(float f) { return static_cast<sInt>(std::nearbyint(f)); }
+inline sF32 sFRound(float f) { return std::nearbyint(f); }
+inline void sFSinCos(float x,sF32 &sine,sF32 &cosine)
+{
+  sine = std::sin(x);
+  cosine = std::cos(x);
+}
+inline sInt sMulDiv(sInt a,sInt b,sInt c) { return (sS64(a)*b)/c; }
+inline sInt sMulShift(sInt a,sInt b) { return (sS64(a)*b)>>16; }
+inline sInt sMulShift30(sInt a,sInt b) { return (sS64(a)*b)>>30; }
+inline sInt sDivShift(sInt a,sInt b) { return (sS64(a)*65536)/b; }
+inline sInt sDivShift30(sInt a,sInt b) { return (sS64(a)*(1LL<<30))/b; }
+#elif defined(__GNUC__)
 __forceinline void sFloatFix()
 {
     int ffix = 0x103f; // round to nearest even + single precision
@@ -916,7 +937,10 @@ sNORETURN void __cdecl sFatal(char *format,...);
 #define sVERIFY(x) {if(!(x))sVerifyFalse(sTXT(__FILE__),__LINE__);}
 #define sVERIFYFALSE {sVerifyFalse(sTXT(__FILE__),__LINE__);}
 #else
-#ifdef __MINGW32__
+#if sMACOS
+#define sVERIFY(x) {if(!(x)) sVerifyFalse(__FILE__,__LINE__);}
+#define sVERIFYFALSE {sVerifyFalse(__FILE__,__LINE__);}
+#elif defined(__MINGW32__)
 #define sVERIFY(x) {if(!(x)) {sVerifyFalse(sTXT(__FILE__),__LINE__);asm( "int3" );}}
 #define sVERIFYFALSE {sVerifyFalse(sTXT(__FILE__),__LINE__);asm( "int3" );}
 #else
@@ -2103,7 +2127,12 @@ class sTickTimer
   sU64 Total;
   sU64 LastStart;
 
-#ifdef __GNUC__
+#if sMACOS
+  static sU64 Tick()
+  {
+    return std::chrono::steady_clock::now().time_since_epoch().count();
+  }
+#elif defined(__GNUC__)
   static sU64 Tick()                  { sU64 tick;
 
                                         asm volatile ( "rdtsc\n\t"    // Returns the time in EDX:EAX.
